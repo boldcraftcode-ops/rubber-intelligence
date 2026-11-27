@@ -205,7 +205,10 @@ const kepalaSesi = (): Record<string, string> => {
 };
 
 export async function ambilJson(url: string, init: RequestInit = {}) {
-  const headers = new Headers(kepalaSesi());
+  // Ambil token yang dipakai request ini agar respons 401 dari request lama
+  // (mis. cek sesi sebelum login) tidak menghapus token hasil login terbaru.
+  const tokenDipakai = tokenSesi();
+  const headers = new Headers(tokenDipakai ? { Authorization: `Bearer ${tokenDipakai}` } : {});
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   const r = await fetch(urlApi(url), {
     ...init,
@@ -213,7 +216,8 @@ export async function ambilJson(url: string, init: RequestInit = {}) {
     headers,
   });
   if (r.status === 401) {
-    simpanToken(null);   // token kedaluwarsa/tidak sah: jangan dipakai lagi
+    // Jangan biarkan respons 401 lama / tanpa sesi menghapus token login baru.
+    if (tokenDipakai && tokenSesi() === tokenDipakai) simpanToken(null);
     let detail = "Belum login. Silakan masuk dengan username dan sandi Anda.";
     try { detail = (await r.json()).detail ?? detail; } catch { /* abaikan */ }
     throw galatApi(detail, 401);
