@@ -150,6 +150,19 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
     wb = openpyxl.load_workbook(io.BytesIO(ekspor.content), read_only=True)
     assert wb.sheetnames == ["Ringkasan", "Rincian harian-grade", "Perbandingan"]
     assert wb["Ringkasan"]["C2"].value == "V2"
+    laporan = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "ringkasan,bulanan_grade"})
+    assert laporan.status_code == 200
+    wb_laporan = openpyxl.load_workbook(io.BytesIO(laporan.content), read_only=True)
+    assert wb_laporan.sheetnames == ["Ringkasan", "Rincian Bulanan-grade"]
+    assert wb_laporan["Ringkasan"]["C5"].value == "V2"
+    assert wb_laporan["Rincian Bulanan-grade"]["C5"].value == "SLAB1"
+    assert wb_laporan["Rincian Bulanan-grade"]["G5"].value == 1_000_000
+    harian_saja = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "bagian": "harian_grade"})
+    wb_harian = openpyxl.load_workbook(io.BytesIO(harian_saja.content), read_only=True)
+    assert wb_harian.sheetnames == ["Rincian Harian-grade"]
 
 
 def test_harga_grade_tolak_grade_tak_dikenal(klien):

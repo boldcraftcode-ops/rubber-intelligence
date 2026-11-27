@@ -25,11 +25,16 @@ export default function KartuPembelianEstimasi() {
   const [sampai, setSampai] = useState(hariISO(sekarang));
   const [kodeVendor, setKodeVendor] = useState("");
   const [detailTerbuka, setDetailTerbuka] = useState(false);
+  const [laporanKhususTerbuka, setLaporanKhususTerbuka] = useState(false);
+  const [bagianLaporan, setBagianLaporan] = useState<string[]>(["ringkasan", "bulanan_grade"]);
   const vendorQuery = useQuery<HasilVendor>({ queryKey: ["vendor", "ringkasan-pembelian"], queryFn: () => ambilJson("/api/vendor") });
   const vendors = Array.isArray(vendorQuery.data?.baris) ? vendorQuery.data.baris : [];
   const params = new URLSearchParams({ dari, sampai });
   if (kodeVendor) params.set("kode_vendor", kodeVendor);
   const url = `/api/pembelian/ringkasan?${params.toString()}`;
+  const paramsLaporan = new URLSearchParams(params);
+  paramsLaporan.set("bagian", bagianLaporan.join(","));
+  const urlLaporanKhusus = urlApi(`/api/pembelian/laporan-khusus.xlsx?${paramsLaporan.toString()}`);
   const q = useQuery<Hasil>({ queryKey: ["ringkasan-pembelian", dari, sampai, kodeVendor], queryFn: () => ambilJson(url), enabled: !!dari && !!sampai && dari <= sampai });
   const p = q.data?.periode;
   const prev = q.data?.sebelumnya;
@@ -63,8 +68,34 @@ export default function KartuPembelianEstimasi() {
         <a className={`${kelasTombolKecil} self-end`} href={urlApi(`/api/pembelian/ringkasan.xlsx?${params.toString()}`)}>
           {t("Ekspor Excel")}
         </a>
+        <button type="button" className={`${kelasTombolKecil} self-end`} aria-expanded={laporanKhususTerbuka}
+          onClick={() => setLaporanKhususTerbuka((terbuka) => !terbuka)}>
+          {t("Ekspor custom report")}
+        </button>
       </div>
     </div>
+    {laporanKhususTerbuka && <div className="mt-3 rounded-sm border border-[#D5D7DB] bg-[#F8F8F8] p-4">
+      <h3 className="text-sm font-semibold text-[#1D2434]">{t("Susun laporan Excel")}</h3>
+      <p className="mt-1 text-xs text-[#64676C]">{t("Pilih bagian laporan. Periode dan vendor mengikuti pilihan di atas.")}</p>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs">
+        {([
+          ["ringkasan", "Ringkasan vendor-periode"],
+          ["bulanan_grade", "Rincian bulanan per grade (format template)"],
+          ["harian_grade", "Rincian harian per grade"],
+          ["perbandingan", "Perbandingan periode sebelumnya"],
+        ] as const).map(([id, label]) => <label key={id} className="flex items-center gap-2">
+          <input type="checkbox" checked={bagianLaporan.includes(id)} onChange={(e) => setBagianLaporan((lama) =>
+            e.target.checked ? [...lama, id] : lama.filter((x) => x !== id))} />
+          {t(label)}
+        </label>)}
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        {bagianLaporan.length > 0
+          ? <a className={kelasTombolKecil} href={urlLaporanKhusus}>{t("Unduh laporan khusus (.xlsx)")}</a>
+          : <button type="button" className={`${kelasTombolKecil} opacity-50`} disabled>{t("Pilih minimal satu bagian")}</button>}
+        <span className="text-[11px] text-[#64676C]">{t("Nama file memuat periode dan vendor yang dipilih.")}</span>
+      </div>
+    </div>}
     {q.isError && <div role="alert" className="mt-3 rounded-sm border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm text-[#B42318]">
       <p className="font-semibold">{t("Ringkasan pembelian gagal dimuat.")}</p>
       <p className="mt-1">{t("Detail penyebab")}:  {q.error instanceof Error ? q.error.message : t("Kesalahan tidak diketahui.")}</p>

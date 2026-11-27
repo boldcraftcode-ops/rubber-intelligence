@@ -203,6 +203,144 @@ def pasang_router_grade(app, ambil_session):
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="{nama_file}"'})
 
+    @router.get("/pembelian/laporan-khusus.xlsx")
+    def ekspor_laporan_khusus(dari: dt.date, sampai: dt.date,
+                              kode_vendor: str | None = None,
+                              bagian: str = "ringkasan,bulanan_grade",
+                              session: Session = Depends(ambil_session)):
+        import io
+
+        import openpyxl
+        from fastapi import Response
+
+        if sampai < dari:
+            raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
+        if (sampai - dari).days + 1 > 366:
+            raise HTTPException(422, "Rentang maksimum ekspor adalah satu tahun.")
+        bagian_sah = {"ringkasan", "bulanan_grade", "harian_grade", "perbandingan"}
+        pilihan = list(dict.fromkeys(x.strip() for x in bagian.split(",") if x.strip()))
+        if not pilihan or any(x not in bagian_sah for x in pilihan):
+            raise HTTPException(422, "Pilih minimal satu bagian laporan yang tersedia.")
+        kode_vendor = kode_vendor.strip() if kode_vendor else None
+        if kode_vendor:
+            daftar_vendor = [kode_vendor]
+        else:
+            daftar_vendor = list(session.scalars(select(TiketBaris.kode_vendor).where(
+                TiketBaris.ticket_date >= dari, TiketBaris.ticket_date <= sampai,
+                TiketBaris.dry_kg > 0).distinct().order_by(TiketBaris.kode_vendor)))
+        if not daftar_vendor:
+            daftar_vendor = [None]
+        rekap_vendor = [(vendor, _rekap_pembelian(session, dari, sampai, vendor))
+                        for vendor in daftar_vendor]
+        periode_semua = _rekap_pembelian(session, dari, sampai, kode_vendor)
+        panjang = (sampai - dari).days + 1
+        sebelum_sampai = dari - dt.timedelta(days=1)
+        sebelumnya = _rekap_pembelian(
+            session, sebelum_sampai - dt.timedelta(days=panjang - 1), sebelum_sampai,
+            kode_vendor)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        pertama = True
+        if "ringkasan" in pilihan:
+            ws.title = "Ringkasan"
+            ws.append(["Raw Material Purchase - Details per Vendors"])
+            ws.append(["Purchasing - Raw Material Section"])
+            ws.append([f"Periode : {dari.isoformat()} - {sampai.isoformat()}"])
+            ws.append(["Periode dari", "Periode sampai", "Kode vendor", "Hari berintake",
+                       "Hari lengkap harga", "Hari belum lengkap", "Berat kering (kg)",
+                       "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+            for vendor, data in rekap_vendor:
+                ws.append([dari.isoformat(), sampai.isoformat(), vendor or "Semua vendor",
+                           data["total_hari"], data["hari_lengkap"], data["hari_belum_lengkap"],
+                           data["qty_kering_kg"], data["estimasi_rp"], data["harga_rata_rp_per_kg"]])
+            if len(rekap_vendor) > 1 or kode_vendor is None:
+                ws.append([dari.isoformat(), sampai.isoformat(), "TOTAL - semua vendor",
+                           periode_semua["total_hari"], periode_semua["hari_lengkap"],
+                           periode_semua["hari_belum_lengkap"], periode_semua["qty_kering_kg"],
+                           periode_semua["estimasi_rp"], periode_semua["harga_rata_rp_per_kg"]])
+            ws.freeze_panes = "A5"
+            ws.auto_filter.ref = f"A4:I{ws.max_row}"
+            pertama = False
+        if "bulanan_grade" in pilihan:
+            sm = wb.create_sheet("Rincian Bulanan-grade") if not pertama else ws
+            pertama = False
+            sm.title = "Rincian Bulanan-grade"
+            sm.append(["Raw Material Purchases - Monthly"])
+            sm.append(["Purchasing - Raw Material Section"])
+            sm.append([f"Periode : {dari.isoformat()} - {sampai.isoformat()}"])
+            sm.append(["Vendor", "Bulan", "Grade", "Berat kering intake (kg)",
+                       "Berat hari lengkap (kg)", "Harga rata-rata (Rp/kg)",
+                       "Estimasi per grade (Rp)", "Hari dikecualikan", "Grade tanpa harga"])
+            bulanan: dict[tuple[str, str, str], dict] = {}
+            for vendor, data in rekap_vendor:
+                for hari in data["harian"]:
+                    bulan = hari["tanggal"][:7]
+                    hilang = set(hari["grade_tanpa_harga"])
+                    for item in hari["rincian"]:
+                        key = (vendor or "", bulan, item["grade"])
+                        agg = bulanan.setdefault(key, {"qty": 0.0, "qty_lengkap": 0.0,
+                            "amount": 0.0, "dikecualikan": 0, "hilang": set()})
+                        agg["qty"] += item["qty_kering_kg"]
+                        if hari["lengkap"]:
+                            agg["qty_lengkap"] += item["qty_kering_kg"]
+                            agg["amount"] += item["estimasi_rp"] or 0
+                        else:
+                            agg["dikecualikan"] += 1
+                            agg["hilang"].update(hilang)
+            for (vendor, bulan, grade), agg in sorted(bulanan.items()):
+                sm.append([vendor or "(kosong)", bulan, grade, agg["qty"], agg["qty_lengkap"],
+                           agg["amount"] / agg["qty_lengkap"] if agg["qty_lengkap"] else None,
+                           agg["amount"], agg["dikecualikan"], ", ".join(sorted(agg["hilang"]))])
+            sm.freeze_panes = "A5"
+            sm.auto_filter.ref = f"A4:I{sm.max_row}"
+        if "harian_grade" in pilihan:
+            sh = wb.create_sheet("Rincian Harian-grade")
+            sh.append(["Tanggal", "Vendor", "Grade", "Berat kering intake (kg)",
+                       "Harga berlaku (Rp/kg)", "Estimasi per grade (Rp)",
+                       "Status harga", "Grade tanpa harga"])
+            for vendor, data in rekap_vendor:
+                for hari in data["harian"]:
+                    hilang = ", ".join(hari["grade_tanpa_harga"])
+                    for item in hari["rincian"]:
+                        sh.append([hari["tanggal"], vendor or "(kosong)", item["grade"],
+                                   item["qty_kering_kg"], item["harga_rp_per_kg"],
+                                   item["estimasi_rp"], "Lengkap" if hari["lengkap"] else "Belum lengkap", hilang])
+            sh.freeze_panes = "A2"
+            sh.auto_filter.ref = sh.dimensions
+        if "perbandingan" in pilihan:
+            sp = wb.create_sheet("Perbandingan")
+            sp.append(["Periode", "Hari lengkap", "Hari belum lengkap", "Berat kering (kg)",
+                       "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+            for nama, data in ((f"{dari} s.d. {sampai}", periode_semua),
+                               ("Periode sebelumnya", sebelumnya)):
+                sp.append([nama, data["hari_lengkap"], data["hari_belum_lengkap"],
+                           data["qty_kering_kg"], data["estimasi_rp"],
+                           data["harga_rata_rp_per_kg"]])
+            sp.freeze_panes = "A2"
+            sp.auto_filter.ref = sp.dimensions
+        for sheet in list(wb.worksheets):
+            if sheet.title == "Sheet" and sheet.max_row == 1 and sheet["A1"].value is None:
+                wb.remove(sheet)
+        for sheet in wb.worksheets:
+            header = 4 if sheet.title in ("Ringkasan", "Rincian Bulanan-grade") else 1
+            for row in range(1, header):
+                sheet.cell(row, 1).font = openpyxl.styles.Font(bold=True, size=12, color="1D2434")
+            for cell in sheet[header]:
+                cell.font = openpyxl.styles.Font(bold=True, color="FFFFFF")
+                cell.fill = openpyxl.styles.PatternFill("solid", fgColor="1D2434")
+            for column in sheet.columns:
+                letter = column[0].column_letter
+                sheet.column_dimensions[letter].width = min(38, max(14, max(
+                    len(str(cell.value or "")) for cell in column) + 2))
+        buf = io.BytesIO()
+        wb.save(buf)
+        nama_vendor = f"_{kode_vendor}" if kode_vendor else "_semua-vendor"
+        nama_file = f"pembelian_intake_{dari}_{sampai}{nama_vendor}.xlsx"
+        return Response(buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{nama_file}"'})
+
     dep = Depends(ambil_session)
 
     # ------------------------------------------------------------ master grade
