@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ambilJson, fmtAngka, fmtTanggal, kelasInput, kelasTombolKecil } from "../bersama";
+import { ambilJson, fmtAngka, fmtTanggal, kelasInput, kelasTombolKecil, urlApi } from "../bersama";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useBahasa } from "../i18n";
 import { AlatGrafik } from "../GrafikTools";
@@ -19,12 +19,16 @@ type Hasil = { periode: Periode; sebelumnya: Periode };
 export default function KartuPembelianEstimasi() {
   const { t } = useBahasa();
   const sekarang = new Date();
-  const awal = new Date(sekarang); awal.setDate(awal.getDate() - 6);
+  const awal = new Date(sekarang); awal.setFullYear(awal.getFullYear() - 1);
   const [dari, setDari] = useState(hariISO(awal));
   const [sampai, setSampai] = useState(hariISO(sekarang));
+  const [kodeVendor, setKodeVendor] = useState("");
   const [detailTerbuka, setDetailTerbuka] = useState(false);
-  const url = `/api/pembelian/ringkasan?dari=${dari}&sampai=${sampai}`;
-  const q = useQuery<Hasil>({ queryKey: ["ringkasan-pembelian", dari, sampai], queryFn: () => ambilJson(url), enabled: !!dari && !!sampai && dari <= sampai });
+  const vendorQuery = useQuery<any[]>({ queryKey: ["vendor", "ringkasan-pembelian"], queryFn: () => ambilJson("/api/vendor") });
+  const params = new URLSearchParams({ dari, sampai });
+  if (kodeVendor) params.set("kode_vendor", kodeVendor);
+  const url = `/api/pembelian/ringkasan?${params.toString()}`;
+  const q = useQuery<Hasil>({ queryKey: ["ringkasan-pembelian", dari, sampai, kodeVendor], queryFn: () => ambilJson(url), enabled: !!dari && !!sampai && dari <= sampai });
   const p = q.data?.periode;
   const prev = q.data?.sebelumnya;
   const perubahan = (k: "qty_kering_kg" | "estimasi_rp") => {
@@ -50,6 +54,13 @@ export default function KartuPembelianEstimasi() {
       <div className="flex flex-wrap gap-2">
         <label className="text-xs text-[#64676C]">{t("Dari")}<input className={`${kelasInput} mt-1`} type="date" value={dari} max={sampai} onChange={(e) => setDari(e.target.value)} /></label>
         <label className="text-xs text-[#64676C]">{t("Sampai")}<input className={`${kelasInput} mt-1`} type="date" value={sampai} min={dari} onChange={(e) => setSampai(e.target.value)} /></label>
+        <label className="text-xs text-[#64676C]">{t("Vendor")}<select className={`${kelasInput} mt-1 min-w-44`} value={kodeVendor} onChange={(e) => setKodeVendor(e.target.value)}>
+          <option value="">{t("Semua vendor")}</option>
+          {(vendorQuery.data ?? []).map((v: any) => <option key={v.kode} value={v.kode}>{v.kode} — {v.nama_baku}</option>)}
+        </select></label>
+        <a className={`${kelasTombolKecil} self-end`} href={urlApi(`/api/pembelian/ringkasan.xlsx?${params.toString()}`)}>
+          {t("Ekspor Excel")}
+        </a>
       </div>
     </div>
     {q.isError && <div role="alert" className="mt-3 rounded-sm border border-[#FECACA] bg-[#FEF2F2] p-3 text-sm text-[#B42318]">

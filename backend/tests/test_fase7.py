@@ -120,6 +120,8 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
                       kode_vendor="V1", item_code="SLAB1", dry_kg=100),
             TiketBaris(ticket_no="B", line_seq=1, ticket_date=dt.date(2026, 10, 16),
                       kode_vendor="V1", item_code="SLAB2", dry_kg=50),
+            TiketBaris(ticket_no="C", line_seq=1, ticket_date=dt.date(2026, 10, 15),
+                      kode_vendor="V2", item_code="SLAB1", dry_kg=50),
             HargaGrade(tanggal=dt.date(2026, 10, 1), item_code="SLAB1",
                        harga_rp_per_kg=Decimal("20000")),
         ])
@@ -128,11 +130,26 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
         "dari": "2026-10-15", "sampai": "2026-10-16"})
     assert hasil.status_code == 200
     periode = hasil.json()["periode"]
-    assert periode["qty_kering_kg"] == 100
-    assert periode["estimasi_rp"] == 2_000_000
+    assert periode["qty_kering_kg"] == 150
+    assert periode["estimasi_rp"] == 3_000_000
     assert periode["hari_lengkap"] == 1 and periode["hari_belum_lengkap"] == 1
     assert periode["harian"][1]["grade_tanpa_harga"] == ["SLAB2"]
     assert hasil.json()["sebelumnya"]["total_hari"] == 0
+    vendor = klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"}).json()["periode"]
+    assert vendor["qty_kering_kg"] == 50 and vendor["estimasi_rp"] == 1_000_000
+    # Rentang satu tahun kalender diterima; rentang yang lebih panjang ditolak.
+    assert klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2025-01-01", "sampai": "2026-01-01"}).status_code == 200
+    assert klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2025-01-01", "sampai": "2026-01-02"}).status_code == 422
+    ekspor = klien.get("/api/pembelian/ringkasan.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"})
+    assert ekspor.status_code == 200
+    assert "spreadsheetml.sheet" in ekspor.headers["content-type"]
+    wb = openpyxl.load_workbook(io.BytesIO(ekspor.content), read_only=True)
+    assert wb.sheetnames == ["Ringkasan", "Rincian harian-grade", "Perbandingan"]
+    assert wb["Ringkasan"]["C2"].value == "V2"
 
 
 def test_harga_grade_tolak_grade_tak_dikenal(klien):

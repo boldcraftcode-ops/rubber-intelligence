@@ -53,10 +53,14 @@ class HargaGradeMasuk(BaseModel):
 def pasang_router_grade(app, ambil_session):
     router = APIRouter(prefix="/api")
 
-    def _rekap_pembelian(session: Session, dari: dt.date, sampai: dt.date) -> dict:
-        tiket = session.scalars(select(TiketBaris).where(
+    def _rekap_pembelian(session: Session, dari: dt.date, sampai: dt.date,
+                         kode_vendor: str | None = None) -> dict:
+        q_tiket = select(TiketBaris).where(
             TiketBaris.ticket_date >= dari, TiketBaris.ticket_date <= sampai,
-            TiketBaris.dry_kg > 0).order_by(TiketBaris.ticket_date, TiketBaris.item_code))
+            TiketBaris.dry_kg > 0)
+        if kode_vendor:
+            q_tiket = q_tiket.where(TiketBaris.kode_vendor == kode_vendor)
+        tiket = session.scalars(q_tiket.order_by(TiketBaris.ticket_date, TiketBaris.item_code))
         berat: dict[dt.date, dict[str, Decimal]] = {}
         for row in tiket:
             grade = (row.item_code or "").strip().upper() or "GRADE_KOSONG"
@@ -112,17 +116,93 @@ def pasang_router_grade(app, ambil_session):
                 "harian": harian}
 
     @router.get("/pembelian/ringkasan")
-    def ringkasan_pembelian(dari: dt.date, sampai: dt.date, session: Session = Depends(ambil_session)):
+    def ringkasan_pembelian(dari: dt.date, sampai: dt.date,
+                            kode_vendor: str | None = None,
+                            session: Session = Depends(ambil_session)):
         if sampai < dari:
             raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
         panjang = (sampai - dari).days + 1
-        if panjang > 180:
-            raise HTTPException(422, "Rentang maksimum ringkasan adalah 180 hari.")
-        periode = _rekap_pembelian(session, dari, sampai)
+        if panjang > 366:
+            raise HTTPException(422, "Rentang maksimum ringkasan adalah satu tahun.")
+        kode_vendor = kode_vendor.strip() if kode_vendor else None
+        periode = _rekap_pembelian(session, dari, sampai, kode_vendor)
         sebelum_sampai = dari - dt.timedelta(days=1)
-        sebelumnya = _rekap_pembelian(session, sebelum_sampai - dt.timedelta(days=panjang - 1), sebelum_sampai)
+        sebelumnya = _rekap_pembelian(
+            session, sebelum_sampai - dt.timedelta(days=panjang - 1), sebelum_sampai,
+            kode_vendor)
         return {"dari": dari.isoformat(), "sampai": sampai.isoformat(),
-                "periode": periode, "sebelumnya": sebelumnya}
+                "kode_vendor": kode_vendor, "periode": periode, "sebelumnya": sebelumnya}
+
+    @router.get("/pembelian/ringkasan.xlsx")
+    def ekspor_ringkasan_pembelian(dari: dt.date, sampai: dt.date,
+                                   kode_vendor: str | None = None,
+                                   session: Session = Depends(ambil_session)):
+        import io
+
+        import openpyxl
+        from fastapi import Response
+
+        if sampai < dari:
+            raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
+        panjang = (sampai - dari).days + 1
+        if panjang > 366:
+            raise HTTPException(422, "Rentang maksimum ekspor adalah satu tahun.")
+        kode_vendor = kode_vendor.strip() if kode_vendor else None
+        periode = _rekap_pembelian(session, dari, sampai, kode_vendor)
+        sebelum_sampai = dari - dt.timedelta(days=1)
+        sebelumnya = _rekap_pembelian(
+            session, sebelum_sampai - dt.timedelta(days=panjang - 1), sebelum_sampai,
+            kode_vendor)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Ringkasan"
+        ws.append(["Periode dari", "Periode sampai", "Kode vendor", "Hari berintake",
+                   "Hari lengkap harga", "Hari belum lengkap", "Berat kering (kg)",
+                   "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+        ws.append([dari.isoformat(), sampai.isoformat(), kode_vendor or "Semua vendor",
+                   periode["total_hari"], periode["hari_lengkap"], periode["hari_belum_lengkap"],
+                   periode["qty_kering_kg"], periode["estimasi_rp"],
+                   periode["harga_rata_rp_per_kg"]])
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        ws2 = wb.create_sheet("Rincian harian-grade")
+        ws2.append(["Tanggal", "Grade", "Berat kering (kg)", "Harga berlaku (Rp/kg)",
+                    "Estimasi per grade (Rp)", "Status harga", "Grade tanpa harga"])
+        for hari in periode["harian"]:
+            hilang = ", ".join(hari["grade_tanpa_harga"])
+            for rincian in hari["rincian"]:
+                ws2.append([hari["tanggal"], rincian["grade"], rincian["qty_kering_kg"],
+                            rincian["harga_rp_per_kg"], rincian["estimasi_rp"],
+                            "Lengkap" if hari["lengkap"] else "Belum lengkap", hilang])
+        ws2.freeze_panes = "A2"
+        ws2.auto_filter.ref = ws2.dimensions
+        ws3 = wb.create_sheet("Perbandingan")
+        ws3.append(["Periode", "Hari lengkap", "Hari belum lengkap", "Berat kering (kg)",
+                    "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+        for nama, data in ((f"{dari} s.d. {sampai}", periode), ("Periode sebelumnya", sebelumnya)):
+            ws3.append([nama, data["hari_lengkap"], data["hari_belum_lengkap"],
+                        data["qty_kering_kg"], data["estimasi_rp"],
+                        data["harga_rata_rp_per_kg"]])
+        ws3.freeze_panes = "A2"
+        for sheet in (ws, ws2, ws3):
+            for cell in sheet[1]:
+                cell.font = openpyxl.styles.Font(bold=True, color="FFFFFF")
+                cell.fill = openpyxl.styles.PatternFill("solid", fgColor="1D2434")
+            for column in sheet.columns:
+                letter = column[0].column_letter
+                sheet.column_dimensions[letter].width = min(36, max(14, max(
+                    len(str(cell.value or "")) for cell in column) + 2))
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        nama_vendor = f"_{kode_vendor}" if kode_vendor else "_semua-vendor"
+        nama_file = f"pembelian_intake_{dari}_{sampai}{nama_vendor}.xlsx"
+        return Response(
+            buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{nama_file}"'})
+
     dep = Depends(ambil_session)
 
     # ------------------------------------------------------------ master grade
