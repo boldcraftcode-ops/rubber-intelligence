@@ -8,6 +8,7 @@ import {
 import PetaIntake from "./PetaIntake";
 
 import { AlatGrafik } from "../GrafikTools";
+import KartuPembelianEstimasi from "./KartuPembelianEstimasi";
 
 /* Palet seri grafik bulanan. Navy & merah lebih dulu (identitas), lalu warna
    pembeda yang tetap kontras di layar proyektor pabrik. */
@@ -2063,6 +2064,7 @@ export default function Analisis() {
                    url={`/api/analisis/analisa${paramsA.size ? "?" + paramsA.toString() : ""}`}
                    tutup={() => setBukaAnalisa(false)} />
       )}
+      <div className="lg:col-span-2"><KartuPembelianEstimasi /></div>
       <div className="lg:col-span-2"><KartuMuatSaatDiminta
         letakRefresh="filter"
         judul="Penerimaan Karet"
