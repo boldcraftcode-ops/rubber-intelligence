@@ -15,6 +15,7 @@ type BarisDetail = { grade: string; qty_kering_kg: number; harga_rp_per_kg: numb
 type Harian = { tanggal: string; lengkap: boolean; qty_kering_kg: number | null; estimasi_rp: number | null; harga_rata_rp_per_kg: number | null; grade_tanpa_harga: string[]; rincian: BarisDetail[] };
 type Periode = { total_hari: number; hari_lengkap: number; hari_belum_lengkap: number; qty_kering_kg: number; estimasi_rp: number; harga_rata_rp_per_kg: number | null; harian: Harian[] };
 type Hasil = { periode: Periode; sebelumnya: Periode };
+type HasilVendor = { baris?: { kode: string; nama_baku: string }[] };
 
 export default function KartuPembelianEstimasi() {
   const { t } = useBahasa();
@@ -24,7 +25,8 @@ export default function KartuPembelianEstimasi() {
   const [sampai, setSampai] = useState(hariISO(sekarang));
   const [kodeVendor, setKodeVendor] = useState("");
   const [detailTerbuka, setDetailTerbuka] = useState(false);
-  const vendorQuery = useQuery<any[]>({ queryKey: ["vendor", "ringkasan-pembelian"], queryFn: () => ambilJson("/api/vendor") });
+  const vendorQuery = useQuery<HasilVendor>({ queryKey: ["vendor", "ringkasan-pembelian"], queryFn: () => ambilJson("/api/vendor") });
+  const vendors = Array.isArray(vendorQuery.data?.baris) ? vendorQuery.data.baris : [];
   const params = new URLSearchParams({ dari, sampai });
   if (kodeVendor) params.set("kode_vendor", kodeVendor);
   const url = `/api/pembelian/ringkasan?${params.toString()}`;
@@ -56,7 +58,7 @@ export default function KartuPembelianEstimasi() {
         <label className="text-xs text-[#64676C]">{t("Sampai")}<input className={`${kelasInput} mt-1`} type="date" value={sampai} min={dari} onChange={(e) => setSampai(e.target.value)} /></label>
         <label className="text-xs text-[#64676C]">{t("Vendor")}<select className={`${kelasInput} mt-1 min-w-44`} value={kodeVendor} onChange={(e) => setKodeVendor(e.target.value)}>
           <option value="">{t("Semua vendor")}</option>
-          {(vendorQuery.data ?? []).map((v: any) => <option key={v.kode} value={v.kode}>{v.kode} — {v.nama_baku}</option>)}
+          {vendors.map((v) => <option key={v.kode} value={v.kode}>{v.kode} — {v.nama_baku}</option>)}
         </select></label>
         <a className={`${kelasTombolKecil} self-end`} href={urlApi(`/api/pembelian/ringkasan.xlsx?${params.toString()}`)}>
           {t("Ekspor Excel")}
