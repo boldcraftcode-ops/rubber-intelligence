@@ -138,11 +138,11 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
     vendor = klien.get("/api/pembelian/ringkasan", params={
         "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"}).json()["periode"]
     assert vendor["qty_kering_kg"] == 50 and vendor["estimasi_rp"] == 1_000_000
-    # Rentang satu tahun kalender diterima; rentang yang lebih panjang ditolak.
+    # Rentang lebih dari satu tahun juga diterima untuk laporan historis.
     assert klien.get("/api/pembelian/ringkasan", params={
         "dari": "2025-01-01", "sampai": "2026-01-01"}).status_code == 200
     assert klien.get("/api/pembelian/ringkasan", params={
-        "dari": "2025-01-01", "sampai": "2026-01-02"}).status_code == 422
+        "dari": "2023-01-01", "sampai": "2026-12-31"}).status_code == 200
     ekspor = klien.get("/api/pembelian/ringkasan.xlsx", params={
         "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"})
     assert ekspor.status_code == 200
@@ -163,6 +163,9 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
         "dari": "2026-10-15", "sampai": "2026-10-16", "bagian": "harian_grade"})
     wb_harian = openpyxl.load_workbook(io.BytesIO(harian_saja.content), read_only=True)
     assert wb_harian.sheetnames == ["Rincian Harian-grade"]
+    ekspor_lintas_tahun = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2023-01-01", "sampai": "2026-12-31", "bagian": "ringkasan"})
+    assert ekspor_lintas_tahun.status_code == 200
 
 
 def test_harga_grade_tolak_grade_tak_dikenal(klien):

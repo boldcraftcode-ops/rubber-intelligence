@@ -122,8 +122,6 @@ def pasang_router_grade(app, ambil_session):
         if sampai < dari:
             raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
         panjang = (sampai - dari).days + 1
-        if panjang > 366:
-            raise HTTPException(422, "Rentang maksimum ringkasan adalah satu tahun.")
         kode_vendor = kode_vendor.strip() if kode_vendor else None
         periode = _rekap_pembelian(session, dari, sampai, kode_vendor)
         sebelum_sampai = dari - dt.timedelta(days=1)
@@ -145,8 +143,6 @@ def pasang_router_grade(app, ambil_session):
         if sampai < dari:
             raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
         panjang = (sampai - dari).days + 1
-        if panjang > 366:
-            raise HTTPException(422, "Rentang maksimum ekspor adalah satu tahun.")
         kode_vendor = kode_vendor.strip() if kode_vendor else None
         periode = _rekap_pembelian(session, dari, sampai, kode_vendor)
         sebelum_sampai = dari - dt.timedelta(days=1)
@@ -215,8 +211,6 @@ def pasang_router_grade(app, ambil_session):
 
         if sampai < dari:
             raise HTTPException(422, "Tanggal sampai harus sama atau setelah tanggal dari.")
-        if (sampai - dari).days + 1 > 366:
-            raise HTTPException(422, "Rentang maksimum ekspor adalah satu tahun.")
         bagian_sah = {"ringkasan", "bulanan_grade", "harian_grade", "perbandingan"}
         pilihan = list(dict.fromkeys(x.strip() for x in bagian.split(",") if x.strip()))
         if not pilihan or any(x not in bagian_sah for x in pilihan):
