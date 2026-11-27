@@ -48,7 +48,8 @@ export default function Login({ onSukses }: { onSukses: () => void }) {
     try {
       const j = await kirimJson("/api/auth/login", { username, sandi });
       simpanToken(j.token);          // cadangan bila cookie diblokir
-      localStorage.setItem("op-margin.pengisi", j.nama ?? username);
+      try { localStorage.setItem("op-margin.pengisi", j.nama ?? username); }
+      catch { /* penyimpanan browser dapat dibatasi; sesi token tetap berjalan */ }
       setBerhasil(true);
       sukses = true;
       await new Promise((r) => setTimeout(r, 350));

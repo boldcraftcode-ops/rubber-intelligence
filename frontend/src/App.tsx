@@ -270,7 +270,9 @@ export default function App() {
 
   // nama pengisi otomatis mengikuti akun login
   useEffect(() => {
-    if (dataSesi?.nama) localStorage.setItem("op-margin.pengisi", dataSesi.nama);
+    if (!dataSesi?.nama) return;
+    try { localStorage.setItem("op-margin.pengisi", dataSesi.nama); }
+    catch { /* sesi tetap valid meski penyimpanan browser dibatasi */ }
   }, [dataSesi?.nama]);
 
   const keluar = useMutation({
