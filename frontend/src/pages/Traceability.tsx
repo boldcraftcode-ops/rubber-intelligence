@@ -375,6 +375,9 @@ export default function Traceability() {
   const [koreksiGap, setKoreksiGap] = useState<any | null>(null);
   const [gapDistrict, setGapDistrict] = useState("");
   const [gapSubdistrict, setGapSubdistrict] = useState("");
+  const [hasilScanGap, setHasilScanGap] = useState<any[] | null>(null);
+  const [scanGapSedang, setScanGapSedang] = useState(false);
+  const [galatScanGap, setGalatScanGap] = useState<string | null>(null);
   const [editingOrigin, setEditingOrigin] = useState<any | null>(null);
   const [targetDistrict, setTargetDistrict] = useState("");
   const [targetSubdistrict, setTargetSubdistrict] = useState("");
@@ -387,10 +390,14 @@ export default function Traceability() {
     setKoreksiGap(null);
     setGapDistrict("");
     setGapSubdistrict("");
+    setHasilScanGap(null);
+    setGalatScanGap(null);
   };
   const bukaRincianGap = (row: BarisGap) => {
     setGapTerpilih(row);
     setKoreksiGap(null);
+    setHasilScanGap(null);
+    setGalatScanGap(null);
     setGapDistrict("");
     setGapSubdistrict("");
   };
@@ -531,18 +538,18 @@ export default function Traceability() {
     enabled: Boolean(koreksiGap && gapKabupaten && gapDistrict),
   });
   const simpanKoreksiGap = useMutation({
-    mutationFn: ({ kelompok, target }: { kelompok: any; target: string | null }) =>
+    mutationFn: ({ kelompok, target, district, row }: { kelompok: any; target: string | null; district: string; row: BarisGap }) =>
       ambilJson(`/api/traceability/gap-correction?${query}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tingkat: gapLevel,
-          name: gapTerpilih?.name,
-          parent_path: gapTerpilih?.path,
+          name: row.name,
+          parent_path: row.path,
           source_kabupaten_norm: kelompok.source_key.kabupaten_norm,
           source_kecamatan_norm: kelompok.source_key.kecamatan_norm,
           source_desa_norm: kelompok.source_key.desa_norm,
           target_kabupaten_norm: kelompok.source_key.kabupaten_norm,
-          target_kecamatan_norm: gapDistrict,
+          target_kecamatan_norm: district,
           target_desa_norm: target,
         }),
       }),
@@ -556,6 +563,78 @@ export default function Traceability() {
       tutupKoreksiGap();
     },
   });
+  const scanSalahKetikGap = async (kelompok: any[]) => {
+    if (gapLevel !== "Desa/Kelurahan") return;
+    setScanGapSedang(true);
+    setGalatScanGap(null);
+    setHasilScanGap(null);
+    try {
+      const hasil: any[] = [];
+      for (let i = 0; i < kelompok.length; i += 4) {
+        const batch = kelompok.slice(i, i + 4);
+        const temuan = await Promise.all(batch.map(async (group) => {
+          const k = group.source_key || {};
+          if (!k.kabupaten_norm || !k.kecamatan_norm || !k.desa_norm) {
+            return { group, check: { status: "sumber_tidak_lengkap", candidates: [] } };
+          }
+          const p = new URLSearchParams({
+            source_kabupaten_norm: k.kabupaten_norm,
+            source_kecamatan_norm: k.kecamatan_norm,
+            source_desa_norm: k.desa_norm,
+            source_kecamatan: group.source_kecamatan || "",
+            source_desa: group.source_desa || "",
+          });
+          const check = await ambilJson(`/api/traceability/actors/TRACEABILITY-GAP/origin-typo-check?${p}`);
+          return { group, row: group.scan_row ?? gapTerpilih, check };
+        }));
+        hasil.push(...temuan);
+      }
+      setHasilScanGap(hasil);
+    } catch (e) {
+      setGalatScanGap((e as Error).message || "Gagal memindai ejaan wilayah.");
+    } finally {
+      setScanGapSedang(false);
+    }
+  };
+  const scanSeluruhSubdistrict = async () => {
+    if (gapLevel !== "Desa/Kelurahan") return;
+    setScanGapSedang(true);
+    setGalatScanGap(null);
+    setHasilScanGap(null);
+    try {
+      const semuaKelompok: any[] = [];
+      for (let i = 0; i < gapRows.length; i += 4) {
+        const batch = gapRows.slice(i, i + 4);
+        const rincian = await Promise.all(batch.map(async (row) => {
+          const p = new URLSearchParams(query);
+          p.set("tingkat", "Desa/Kelurahan");
+          p.set("name", row.name);
+          p.set("parent_path", row.path);
+          p.set("batas_tiket", "1");
+          return { row, detail: await ambilJson(`/api/traceability/gap-details?${p}`) };
+        }));
+        for (const { row, detail } of rincian) {
+          for (const group of detail.kelompok ?? []) semuaKelompok.push({ ...group, scan_row: row });
+        }
+      }
+      setScanGapSedang(false);
+      await scanSalahKetikGap(semuaKelompok);
+    } catch (e) {
+      setGalatScanGap((e as Error).message || "Gagal memuat wilayah untuk dipindai.");
+      setScanGapSedang(false);
+    }
+  };
+  const setujuiSaranGap = (group: any, kandidat: KandidatScdf, row: BarisGap | null = gapTerpilih) => {
+    const konfirmasi = window.confirm(
+      `Setujui koreksi lokasi ini?\n\nSebelum: ${group.source_kecamatan} · ${group.source_desa}`
+      + `\nSesudah: ${kandidat.kecamatan} · ${kandidat.desa}`
+      + `\nSkor kemiripan: ${kandidat.score_pct}% · Dry terdampak: ${fmtFieldBerat(group.dry_kg, "dry_kg")} kg`
+      + "\n\nData intake asli tidak diubah; hanya pemetaan traceability yang disimpan.");
+    if (konfirmasi && row) simpanKoreksiGap.mutate({
+      kelompok: group, target: kandidat.desa_norm, district: kandidat.kecamatan_norm, row,
+    });
+  };
+
   const simpanKoreksi = useMutation({
     mutationFn: ({ origin, target }: { origin: any; target: string | null }) =>
       ambilJson(`/api/traceability/actors/${encodeURIComponent(selectedActor!)}/origin-correction?${query}`, {
@@ -900,6 +979,29 @@ export default function Traceability() {
               {q.isLoading && <p className="py-8 text-center text-sm text-[#64676C]">Memuat wilayah…</p>}
               {!q.isLoading && !gapTerpilih && (
                 <>
+                  {gapLevel === "Desa/Kelurahan" && <section data-uji="scan-salah-ketik-gap" className="mb-3 rounded-sm border border-[#B2CCFF] bg-[#EFF8FF] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div><h4 className="text-xs font-bold text-[#1849A9]">Scan for mistyped Sub-district</h4>
+                        <p className="mt-0.5 text-[10px] text-[#475467]">Pindai seluruh sub-district yang belum traceable, bandingkan ejaannya dengan SCDF, lalu tinjau dan setujui rekomendasi sebelum koreksi disimpan.</p></div>
+                      <button type="button" className="rounded-sm bg-[#175CD3] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-50" disabled={scanGapSedang || !gapRows.length}
+                        onClick={scanSeluruhSubdistrict}>{scanGapSedang ? "Memindai semua sub-district…" : hasilScanGap ? "Scan ulang semua" : "Scan for mistyped"}</button>
+                    </div>
+                    {galatScanGap && <p role="alert" className="mt-2 text-[10px] text-[#B42318]">{galatScanGap}</p>}
+                    {hasilScanGap && <div className="mt-3 space-y-2">
+                      <p className="text-[10px] font-semibold text-[#344054]">Hasil scan: {fmtJumlah(hasilScanGap.filter((hasil) => (hasil.check.candidates ?? []).some((k: KandidatScdf) => k.same_regency)).length)} dari {fmtJumlah(hasilScanGap.length)} kombinasi memiliki kandidat pada Kabupaten/Kota yang sama.</p>
+                      {hasilScanGap.map(({ group, row, check }) => {
+                        const kandidat = (check.candidates ?? []).find((k: KandidatScdf) => k.same_regency) as KandidatScdf | undefined;
+                        return <div key={`${row?.path}/${JSON.stringify(group.source_key)}`} className="rounded-sm border border-[#D1D5DB] bg-white p-2 text-[10px]">
+                          <p><b>Sebelum:</b> {group.source_kabupaten} · {group.source_kecamatan} · {group.source_desa} <span className="text-[#667085]">({fmtFieldBerat(group.dry_kg, "dry_kg")} kg; {fmtJumlah(group.ticket_lines)} baris)</span></p>
+                          {kandidat ? <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded bg-[#F8F9FC] px-2 py-1">
+                            <span><b>Sesudah (saran):</b> {kandidat.kabupaten} · {kandidat.kecamatan} · {kandidat.desa} <span className="text-[#667085]">· Skor kemiripan {fmtPersen(kandidat.score_pct)}%</span></span>
+                            <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
+                              onClick={() => setujuiSaranGap(group, kandidat, row)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>
+                          </div> : <p className="mt-1 text-[#667085]">{check.status === "cocok" ? "Nama sudah ada di SCDF; telusuri kemungkinan gap pada parent atau data tiket." : "Tidak ada kandidat aman pada Kabupaten/Kota yang sama; lakukan koreksi manual."}</p>}
+                        </div>;
+                      })}
+                    </div>}
+                  </section>}
                   <div className="mb-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#475467]">
                     <span>Wilayah belum traceable: <b>{fmtJumlah(gapRows.length)}</b></span>
                     <span>Volume belum traceable: <b className="font-mono">{fmtJumlah(totalGapMt)} MT</b></span>
@@ -951,6 +1053,29 @@ export default function Traceability() {
                         <span>Dry belum traceable: <b className="font-mono">{fmtFieldBerat(detail.dry_kg, "dry_kg")} kg</b></span>
                         <span>Baris tiket: <b className="font-mono">{fmtJumlah(detail.ticket_lines)}</b> · Ticket No: <b className="font-mono">{fmtJumlah(detail.tickets)}</b></span>
                       </div>
+                      {gapLevel === "Desa/Kelurahan" && <section data-uji="scan-salah-ketik-gap" className="rounded-sm border border-[#B2CCFF] bg-[#EFF8FF] p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div><h5 className="text-xs font-bold text-[#1849A9]">Scan for mistyped Sub-district</h5>
+                            <p className="mt-0.5 text-[10px] text-[#475467]">Bandingkan semua kombinasi sumber di wilayah ini dengan referensi SCDF. Saran tidak diterapkan otomatis; setiap perbaikan perlu persetujuan.</p></div>
+                          <button type="button" className="rounded-sm bg-[#175CD3] px-3 py-1.5 text-[10px] font-semibold text-white disabled:opacity-50" disabled={scanGapSedang || !kelompok.length}
+                            onClick={() => scanSalahKetikGap(kelompok)}>{scanGapSedang ? "Memindai…" : hasilScanGap ? "Scan ulang" : "Scan for mistyped"}</button>
+                        </div>
+                        {galatScanGap && <p role="alert" className="mt-2 text-[10px] text-[#B42318]">{galatScanGap}</p>}
+                        {hasilScanGap && <div className="mt-3 space-y-2">
+                          <p className="text-[10px] font-semibold text-[#344054]">Hasil: {fmtJumlah(hasilScanGap.filter((hasil) => (hasil.check.candidates ?? []).some((k: KandidatScdf) => k.same_regency)).length)} kombinasi memiliki kandidat dalam Kabupaten/Kota yang sama.</p>
+                          {hasilScanGap.map(({ group, check }) => {
+                            const kandidatAman = (check.candidates ?? []).filter((k: KandidatScdf) => k.same_regency).slice(0, 3) as KandidatScdf[];
+                            return <div key={JSON.stringify(group.source_key)} className="rounded-sm border border-[#D1D5DB] bg-white p-2 text-[10px]">
+                              <p><b>Sebelum:</b> {group.source_kabupaten} · {group.source_kecamatan} · {group.source_desa} <span className="text-[#667085]">({fmtFieldBerat(group.dry_kg, "dry_kg")} kg; {fmtJumlah(group.ticket_lines)} baris)</span></p>
+                              {kandidatAman.length ? kandidatAman.map((k: KandidatScdf) => <div key={k.ref_id} className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded bg-[#F8F9FC] px-2 py-1">
+                                <span><b>Sesudah:</b> {k.kabupaten} · {k.kecamatan} · {k.desa} <span className="text-[#667085]">· Skor kemiripan {fmtPersen(k.score_pct)}%</span></span>
+                                <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
+                                  onClick={() => setujuiSaranGap(group, k)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>
+                              </div>) : <p className="mt-1 text-[#667085]">{check.status === "cocok" ? "Ejaan sudah cocok pada referensi SCDF; periksa hierarki atau kelengkapan tiket." : "Tidak ditemukan kandidat aman dalam Kabupaten/Kota yang sama. Periksa manual melalui tombol Perbaiki."}</p>}
+                            </div>;
+                          })}
+                        </div>}
+                      </section>}
                       <div className="max-h-[58vh] overflow-auto rounded-sm border border-[#E4E5E8]">
                         <table data-uji="tabel-kelompok-gap" className="w-full min-w-[1050px] text-xs">
                           <thead className="sticky top-0 bg-[#F8F8F8] text-left text-[10px] uppercase tracking-wide text-[#64676C]">
@@ -1020,8 +1145,8 @@ export default function Traceability() {
                                       {(gapDistrictOptions.error || gapSubdistrictOptions.error) && <p className="mt-1 text-[10px] text-[#B42318]">Gagal memuat pilihan SCDF: {((gapDistrictOptions.error || gapSubdistrictOptions.error) as Error).message}</p>}
                                       {!gapSubdistrictOptions.isLoading && gapDistrict && !(gapSubdistrictOptions.data?.options?.length) && <p className="mt-1 text-[10px] text-[#B54708]">Tidak ada Sub-district SCDF pada District ini. Periksa parent location pada intake.</p>}
                                       <div className="mt-2 flex flex-wrap gap-1">
-                                        <button type="button" className="rounded-sm bg-[#1D2434] px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50" disabled={!gapDistrict || !gapSubdistrict || simpanKoreksiGap.isPending} onClick={() => simpanKoreksiGap.mutate({ kelompok: group, target: gapSubdistrict })}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Simpan koreksi"}</button>
-                                        {group.manual_correction && <button type="button" className="rounded-sm border border-[#D1D5DB] px-2 py-1 text-[10px] text-[#B54708] disabled:opacity-50" disabled={simpanKoreksiGap.isPending} onClick={() => { if (window.confirm("Hapus pemetaan SCDF untuk kombinasi lokasi sumber ini? Data intake tetap tersimpan.")) simpanKoreksiGap.mutate({ kelompok: group, target: null }); }}>Hapus pemetaan</button>}
+                                        <button type="button" className="rounded-sm bg-[#1D2434] px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50" disabled={!gapDistrict || !gapSubdistrict || simpanKoreksiGap.isPending} onClick={() => simpanKoreksiGap.mutate({ kelompok: group, target: gapSubdistrict, district: gapDistrict, row: gapTerpilih! })}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Simpan koreksi"}</button>
+                                        {group.manual_correction && <button type="button" className="rounded-sm border border-[#D1D5DB] px-2 py-1 text-[10px] text-[#B54708] disabled:opacity-50" disabled={simpanKoreksiGap.isPending} onClick={() => { if (window.confirm("Hapus pemetaan SCDF untuk kombinasi lokasi sumber ini? Data intake tetap tersimpan.")) simpanKoreksiGap.mutate({ kelompok: group, target: null, district: gapDistrict, row: gapTerpilih! }); }}>Hapus pemetaan</button>}
                                         <button type="button" className="rounded-sm px-2 py-1 text-[10px] text-[#64676C] hover:bg-[#F8F8F8]" onClick={tutupKoreksiGap}>Batal</button>
                                       </div>
                                       <p className="mt-1 text-[9px] leading-relaxed text-[#9AA0A6]">Sekali Simpan, koreksi berlaku untuk semua tiket dengan kombinasi lokasi sumber ini dan tercatat di audit. Data tiket asli serta referensi SCDF tetap tidak diubah. Untuk mengubah isi tiket, gunakan Data Intake Details.</p>

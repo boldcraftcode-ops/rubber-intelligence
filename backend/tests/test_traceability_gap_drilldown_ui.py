@@ -44,3 +44,13 @@ def test_alur_lama_tetap_utuh():
     assert "Deteksi potensi salah ketik dari SCDF" in SUMBER
     assert "Wilayah belum traceable" in SUMBER
     assert "Volume belum traceable" in SUMBER
+
+
+def test_gap_subdistrict_memiliki_scan_typo_dan_approval_before_after():
+    assert 'data-uji="scan-salah-ketik-gap"' in SUMBER
+    assert "TRACEABILITY-GAP/origin-typo-check?${p}" in SUMBER
+    assert "Sebelum:" in SUMBER and "Sesudah:" in SUMBER
+    assert "Setujui & terapkan" in SUMBER
+    assert "window.confirm" in SUMBER
+    assert "same_regency" in SUMBER
+    assert "target: kandidat.desa_norm" in SUMBER
