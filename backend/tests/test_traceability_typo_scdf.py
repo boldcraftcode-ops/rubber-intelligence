@@ -115,6 +115,45 @@ def test_deteksi_salah_ketik_subdistrict_dan_awalan_gampong():
     assert "Simpan" in d["catatan"]
 
 
+def test_alur_gap_scan_typo_rekomendasi_persetujuan_and_tiket_tetap_asli():
+    klien, eng = _klien([_ref("KAB A", "KEC X", "BABURA")],
+                        _tiket("KAB A", "KEC X", "BABURAA"))
+    filter_gap = {"tahun": 2026, "tingkat": "Desa/Kelurahan",
+                  "name": "BABURAA", "parent_path": "KAB A / KEC X"}
+    detail = klien.get("/api/traceability/gap-details", params=filter_gap)
+    assert detail.status_code == 200, detail.text
+    group = detail.json()["kelompok"][0]
+    params = {
+        "source_kabupaten_norm": group["source_key"]["kabupaten_norm"],
+        "source_kecamatan_norm": group["source_key"]["kecamatan_norm"],
+        "source_desa_norm": group["source_key"]["desa_norm"],
+        "source_kecamatan": group["source_kecamatan"],
+        "source_desa": group["source_desa"],
+    }
+    scan = klien.get("/api/traceability/actors/TRACEABILITY-GAP/origin-typo-check",
+                     params=params)
+    assert scan.status_code == 200, scan.text
+    kandidat = next(k for k in scan.json()["candidates"] if k["same_regency"])
+    assert kandidat["desa_norm"] == "BABURA"
+
+    koreksi = klien.put("/api/traceability/gap-correction", params={"tahun": 2026}, json={
+        **filter_gap,
+        "source_kabupaten_norm": group["source_key"]["kabupaten_norm"],
+        "source_kecamatan_norm": group["source_key"]["kecamatan_norm"],
+        "source_desa_norm": group["source_key"]["desa_norm"],
+        "target_kabupaten_norm": kandidat["kabupaten_norm"],
+        "target_kecamatan_norm": kandidat["kecamatan_norm"],
+        "target_desa_norm": kandidat["desa_norm"],
+    })
+    assert koreksi.status_code == 200, koreksi.text
+    assert klien.get("/api/traceability", params={"tahun": 2026}).json()["kpis"]["trace_desa_pct"] == 100.0
+    with Session(eng) as session:
+        row = session.scalar(select(TiketBaris))
+        assert row.desa_norm == "BABURAA"  # intake asli tidak ditimpa
+        assert session.scalar(select(KoreksiWilayahTrace)) is not None
+    eng.dispose()
+
+
 def test_deteksi_tidak_mengubah_data_dan_lintas_induk_bisa_dipetakan():
     sumber = _tiket("KAB A", "KEC X", "BABURAA")
     klien, eng = _klien([
