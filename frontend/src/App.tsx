@@ -465,12 +465,12 @@ export default function App() {
                   <img
                     src={dataSesi.foto_profil}
                     alt={`Foto profil ${dataSesi?.nama ?? dataSesi?.username ?? "pengguna"}`}
-                    className="h-11 w-11 shrink-0 rounded-full border border-white object-cover ring-2 ring-[#FF1313]/30"
+                    className="h-16 w-16 shrink-0 rounded-full border border-white object-cover ring-2 ring-[#FF1313]/30"
                   />
                 ) : (
                   <div
                     aria-label={`Avatar ${dataSesi?.nama ?? dataSesi?.username ?? "pengguna"}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white bg-[#1D2434] text-sm font-bold text-white ring-2 ring-[#FF1313]/30">
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-white bg-[#1D2434] text-lg font-bold text-white ring-2 ring-[#FF1313]/30">
                     {inisialNama(dataSesi?.nama, dataSesi?.username)}
                   </div>
                 )}
