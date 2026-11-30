@@ -114,6 +114,8 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
                            connect_args={"check_same_thread": False}, poolclass=StaticPool)
     klien = TestClient(buat_app(engine))
     klien.post("/api/grade", json={"item_code": "SLAB1"})
+    klien.post("/api/vendor", json={"kode": "V1", "nama_baku": "Vendor Satu"})
+    klien.post("/api/vendor", json={"kode": "V2", "nama_baku": "Vendor Dua"})
     with Session(engine) as session:
         session.add_all([
             TiketBaris(ticket_no="A", line_seq=1, ticket_date=dt.date(2026, 10, 15),
@@ -157,12 +159,27 @@ def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_pa
     wb_laporan = openpyxl.load_workbook(io.BytesIO(laporan.content), read_only=True)
     assert wb_laporan.sheetnames == ["Ringkasan", "Rincian Bulanan-grade"]
     assert wb_laporan["Ringkasan"]["C5"].value == "V2"
-    assert wb_laporan["Rincian Bulanan-grade"]["C5"].value == "SLAB1"
-    assert wb_laporan["Rincian Bulanan-grade"]["G5"].value == 1_000_000
+    assert wb_laporan["Ringkasan"]["D5"].value == "Vendor Dua"
+    assert wb_laporan["Rincian Bulanan-grade"]["A5"].value == "V2"
+    assert wb_laporan["Rincian Bulanan-grade"]["B5"].value == "Vendor Dua"
+    assert wb_laporan["Rincian Bulanan-grade"]["D5"].value == "SLAB1"
+    assert wb_laporan["Rincian Bulanan-grade"]["H5"].value == 1_000_000
     harian_saja = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
         "dari": "2026-10-15", "sampai": "2026-10-16", "bagian": "harian_grade"})
     wb_harian = openpyxl.load_workbook(io.BytesIO(harian_saja.content), read_only=True)
     assert wb_harian.sheetnames == ["Rincian Harian-grade"]
+    harian_vendor = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "harian_grade"})
+    wb_harian_vendor = openpyxl.load_workbook(io.BytesIO(harian_vendor.content), read_only=True)
+    assert wb_harian_vendor["Rincian Harian-grade"]["B2"].value == "V2"
+    assert wb_harian_vendor["Rincian Harian-grade"]["C2"].value == "Vendor Dua"
+    perbandingan = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "perbandingan"})
+    wb_perbandingan = openpyxl.load_workbook(io.BytesIO(perbandingan.content), read_only=True)
+    assert wb_perbandingan["Perbandingan"]["B2"].value == "V2"
+    assert wb_perbandingan["Perbandingan"]["C2"].value == "Vendor Dua"
     ekspor_lintas_tahun = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
         "dari": "2023-01-01", "sampai": "2026-12-31", "bagian": "ringkasan"})
     assert ekspor_lintas_tahun.status_code == 200

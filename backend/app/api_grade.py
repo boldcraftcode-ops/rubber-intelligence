@@ -21,7 +21,7 @@ from .mart import bangun_mart
 from .core.alarm import catat_audit
 from .core.harga_grade import perluas_harga_slab
 from .core.lookup import PencariBerlaku, kurs_pada, sicom_pada
-from .models import Grade, HargaGrade, TiketBaris
+from .models import Grade, HargaGrade, TiketBaris, Vendor
 
 CATATAN_INDIKATIF = ("Nilai pembelian harian resmi dihitung dari berat kering intake × "
                      "harga grade yang berlaku pada tanggal tersebut; hari dengan "
@@ -224,6 +224,18 @@ def pasang_router_grade(app, ambil_session):
                 TiketBaris.dry_kg > 0).distinct().order_by(TiketBaris.kode_vendor)))
         if not daftar_vendor:
             daftar_vendor = [None]
+        kode_vendor_terpilih = sorted({v for v in daftar_vendor if v})
+        nama_vendor_baku = dict(session.execute(
+            select(Vendor.kode, Vendor.nama_baku).where(
+                Vendor.kode.in_(kode_vendor_terpilih)
+            )
+        ).all()) if kode_vendor_terpilih else {}
+
+        def identitas_vendor(kode: str | None) -> tuple[str, str]:
+            if not kode:
+                return "(kosong)", "(nama vendor tidak terisi)"
+            return kode, nama_vendor_baku.get(kode, "(nama vendor tidak ditemukan)")
+
         rekap_vendor = [(vendor, _rekap_pembelian(session, dari, sampai, vendor))
                         for vendor in daftar_vendor]
         periode_semua = _rekap_pembelian(session, dari, sampai, kode_vendor)
@@ -241,20 +253,24 @@ def pasang_router_grade(app, ambil_session):
             ws.append(["Raw Material Purchase - Details per Vendors"])
             ws.append(["Purchasing - Raw Material Section"])
             ws.append([f"Periode : {dari.isoformat()} - {sampai.isoformat()}"])
-            ws.append(["Periode dari", "Periode sampai", "Kode vendor", "Hari berintake",
-                       "Hari lengkap harga", "Hari belum lengkap", "Berat kering (kg)",
-                       "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+            ws.append(["Periode dari", "Periode sampai", "Kode vendor", "Nama vendor",
+                       "Hari berintake", "Hari lengkap harga", "Hari belum lengkap",
+                       "Berat kering (kg)", "Estimasi nilai (Rp)",
+                       "Harga rata-rata tertimbang (Rp/kg)"])
             for vendor, data in rekap_vendor:
-                ws.append([dari.isoformat(), sampai.isoformat(), vendor or "Semua vendor",
+                kode_label, nama_label = identitas_vendor(vendor)
+                if not vendor:
+                    kode_label, nama_label = "Semua vendor", "Semua vendor"
+                ws.append([dari.isoformat(), sampai.isoformat(), kode_label, nama_label,
                            data["total_hari"], data["hari_lengkap"], data["hari_belum_lengkap"],
                            data["qty_kering_kg"], data["estimasi_rp"], data["harga_rata_rp_per_kg"]])
             if len(rekap_vendor) > 1 or kode_vendor is None:
-                ws.append([dari.isoformat(), sampai.isoformat(), "TOTAL - semua vendor",
+                ws.append([dari.isoformat(), sampai.isoformat(), "TOTAL - semua vendor", "—",
                            periode_semua["total_hari"], periode_semua["hari_lengkap"],
                            periode_semua["hari_belum_lengkap"], periode_semua["qty_kering_kg"],
                            periode_semua["estimasi_rp"], periode_semua["harga_rata_rp_per_kg"]])
             ws.freeze_panes = "A5"
-            ws.auto_filter.ref = f"A4:I{ws.max_row}"
+            ws.auto_filter.ref = f"A4:J{ws.max_row}"
             pertama = False
         if "bulanan_grade" in pilihan:
             sm = wb.create_sheet("Rincian Bulanan-grade") if not pertama else ws
@@ -263,7 +279,7 @@ def pasang_router_grade(app, ambil_session):
             sm.append(["Raw Material Purchases - Monthly"])
             sm.append(["Purchasing - Raw Material Section"])
             sm.append([f"Periode : {dari.isoformat()} - {sampai.isoformat()}"])
-            sm.append(["Vendor", "Bulan", "Grade", "Berat kering intake (kg)",
+            sm.append(["Kode vendor", "Nama vendor", "Bulan", "Grade", "Berat kering intake (kg)",
                        "Berat hari lengkap (kg)", "Harga rata-rata (Rp/kg)",
                        "Estimasi per grade (Rp)", "Hari dikecualikan", "Grade tanpa harga"])
             bulanan: dict[tuple[str, str, str], dict] = {}
@@ -283,34 +299,40 @@ def pasang_router_grade(app, ambil_session):
                             agg["dikecualikan"] += 1
                             agg["hilang"].update(hilang)
             for (vendor, bulan, grade), agg in sorted(bulanan.items()):
-                sm.append([vendor or "(kosong)", bulan, grade, agg["qty"], agg["qty_lengkap"],
+                kode_label, nama_label = identitas_vendor(vendor)
+                sm.append([kode_label, nama_label, bulan, grade, agg["qty"], agg["qty_lengkap"],
                            agg["amount"] / agg["qty_lengkap"] if agg["qty_lengkap"] else None,
                            agg["amount"], agg["dikecualikan"], ", ".join(sorted(agg["hilang"]))])
             sm.freeze_panes = "A5"
-            sm.auto_filter.ref = f"A4:I{sm.max_row}"
+            sm.auto_filter.ref = f"A4:J{sm.max_row}"
         if "harian_grade" in pilihan:
             sh = wb.create_sheet("Rincian Harian-grade")
-            sh.append(["Tanggal", "Vendor", "Grade", "Berat kering intake (kg)",
+            sh.append(["Tanggal", "Kode vendor", "Nama vendor", "Grade", "Berat kering intake (kg)",
                        "Harga berlaku (Rp/kg)", "Estimasi per grade (Rp)",
                        "Status harga", "Grade tanpa harga"])
             for vendor, data in rekap_vendor:
                 for hari in data["harian"]:
                     hilang = ", ".join(hari["grade_tanpa_harga"])
                     for item in hari["rincian"]:
-                        sh.append([hari["tanggal"], vendor or "(kosong)", item["grade"],
+                        kode_label, nama_label = identitas_vendor(vendor)
+                        sh.append([hari["tanggal"], kode_label, nama_label, item["grade"],
                                    item["qty_kering_kg"], item["harga_rp_per_kg"],
                                    item["estimasi_rp"], "Lengkap" if hari["lengkap"] else "Belum lengkap", hilang])
             sh.freeze_panes = "A2"
             sh.auto_filter.ref = sh.dimensions
         if "perbandingan" in pilihan:
             sp = wb.create_sheet("Perbandingan")
-            sp.append(["Periode", "Hari lengkap", "Hari belum lengkap", "Berat kering (kg)",
-                       "Estimasi nilai (Rp)", "Harga rata-rata tertimbang (Rp/kg)"])
+            sp.append(["Periode", "Kode vendor", "Nama vendor", "Hari lengkap",
+                       "Hari belum lengkap", "Berat kering (kg)", "Estimasi nilai (Rp)",
+                       "Harga rata-rata tertimbang (Rp/kg)"])
+            kode_label, nama_label = identitas_vendor(kode_vendor)
+            if not kode_vendor:
+                kode_label, nama_label = "Semua vendor", "Semua vendor"
             for nama, data in ((f"{dari} s.d. {sampai}", periode_semua),
                                ("Periode sebelumnya", sebelumnya)):
-                sp.append([nama, data["hari_lengkap"], data["hari_belum_lengkap"],
-                           data["qty_kering_kg"], data["estimasi_rp"],
-                           data["harga_rata_rp_per_kg"]])
+                sp.append([nama, kode_label, nama_label, data["hari_lengkap"],
+                           data["hari_belum_lengkap"], data["qty_kering_kg"],
+                           data["estimasi_rp"], data["harga_rata_rp_per_kg"]])
             sp.freeze_panes = "A2"
             sp.auto_filter.ref = sp.dimensions
         for sheet in list(wb.worksheets):
