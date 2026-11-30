@@ -109,7 +109,8 @@ function RingkasanRevisi({ baris, jenis, satuan, bisa, sedang, buka, batal }: {
   );
 }
 
-function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, batal }: {
+function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, batal,
+  massal = false, draft, simpanDraft, hapusDraft }: {
   baris: Baris;
   jenis: "harian" | "diketahui";
   satuan: "kg" | "ton";
@@ -118,6 +119,10 @@ function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, bata
   epoch: number;
   simpan: (v: any) => void;
   batal: (v: any) => void;
+  massal?: boolean;
+  draft?: any;
+  simpanDraft?: (v: any) => void;
+  hapusDraft?: () => void;
 }) {
   const { t } = useBahasa();
   const kunciNilai = `nilai_${satuan}`;
@@ -127,9 +132,10 @@ function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, bata
   const [modeUbah, setModeUbah] = useState(false);
 
   useEffect(() => {
-    setPilih(baris.sumber_dipakai ?? "");
-    setAlasan(baris.koreksi?.alasan ?? "");
-  }, [baris.kunci, baris.sumber_dipakai, baris.koreksi?.alasan]);
+    setPilih(draft?.sumber_benar ?? baris.sumber_dipakai ?? "");
+    setAlasan(draft?.alasan ?? baris.koreksi?.alasan ?? "");
+  }, [baris.kunci, baris.sumber_dipakai, baris.koreksi?.alasan,
+      draft?.sumber_benar, draft?.alasan]);
   useEffect(() => {
     setModeUbah(false);
   }, [baris.kunci, baris.koreksi?.pada, baris.direvisi, epoch]);
@@ -149,8 +155,16 @@ function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, bata
     <div className="flex flex-wrap items-center gap-1.5">
       <select
         className={`${kelasInput} w-48 disabled:opacity-50`}
-        value={pilih}
-        onChange={(e) => setPilih(e.target.value)}
+        value={draft?.sumber_benar ?? pilih}
+        onChange={(e) => {
+          const sumber = e.target.value;
+          setPilih(sumber);
+          if (massal) {
+            if (sumber) simpanDraft?.({ jenis, kunci: baris.kunci, sumber_benar: sumber,
+              alasan: (draft?.alasan ?? alasan).trim() || null });
+            else hapusDraft?.();
+          }
+        }}
         disabled={sedang}
         aria-label={t("Data mana yang benar?")}
       >
@@ -163,25 +177,37 @@ function FormKeputusan({ baris, jenis, satuan, bisa, sedang, epoch, simpan, bata
       </select>
       <input
         className={`${kelasInput} w-44 disabled:opacity-50`}
-        value={alasan}
-        onChange={(e) => setAlasan(e.target.value)}
+        value={draft?.alasan ?? alasan}
+        onChange={(e) => {
+          const teks = e.target.value;
+          setAlasan(teks);
+          const sumber = draft?.sumber_benar ?? pilih;
+          if (massal && sumber) simpanDraft?.({ jenis, kunci: baris.kunci,
+            sumber_benar: sumber, alasan: teks.trim() || null });
+        }}
         placeholder={t("Alasan revisi (opsional)")}
         disabled={sedang}
         maxLength={300}
         aria-label={t("Alasan revisi (opsional)")}
       />
-      <button
-        type="button"
-        className={`${kelasTombolAnalisa} disabled:cursor-not-allowed disabled:opacity-50`}
-        disabled={!pilih || sedang}
-        onClick={() => simpan({
-          jenis, kunci: baris.kunci, sumber_benar: pilih,
-          alasan: alasan.trim() || null,
-        })}
-      >
-        {sedang ? `⏳ ${t("Memuat…")}` : baris.direvisi
-          ? t("Perbarui revisi") : t("Simpan revisi")}
-      </button>
+      {massal ? (
+        draft && <span className="rounded-sm border border-[#FDE68A] bg-[#FFFBEB] px-2 py-1 text-[11px] font-semibold text-[#92400E]">
+          {t("Menunggu simpan massal")}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={`${kelasTombolAnalisa} disabled:cursor-not-allowed disabled:opacity-50`}
+          disabled={!pilih || sedang}
+          onClick={() => simpan({
+            jenis, kunci: baris.kunci, sumber_benar: pilih,
+            alasan: alasan.trim() || null,
+          })}
+        >
+          {sedang ? `⏳ ${t("Memuat…")}` : baris.direvisi
+            ? t("Perbarui revisi") : t("Simpan revisi")}
+        </button>
+      )}
       {baris.direvisi && (
         <>
           <button type="button" className={kelasTombolKecil}
@@ -205,6 +231,7 @@ export default function Rekonsiliasi() {
   const qc = useQueryClient();
   const [pesan, setPesan] = useState<Pesan>(null);
   const [epochRevisi, setEpochRevisi] = useState(0);
+  const [draftHarian, setDraftHarian] = useState<Record<string, any>>({});
   const q = useQuery({
     queryKey: ["rekonsiliasi"],
     queryFn: () => ambilJson("/api/rekonsiliasi"),
@@ -225,6 +252,26 @@ export default function Rekonsiliasi() {
     },
     onError: (e: unknown) => setPesan({ jenis: "galat", teks: pesanGalat(e) }),
   });
+  const simpanMassal = useMutation({
+    mutationFn: (items: any[]) => kirimMetode(
+      "/api/rekonsiliasi/keputusan/bulk", "POST", { items }),
+    onSuccess: (d: any) => {
+      setDraftHarian({});
+      setPesan({ jenis: "sukses", teks: d.pesan });
+      setEpochRevisi((n) => n + 1);
+      segarkan();
+    },
+    onError: (e: unknown) => setPesan({ jenis: "galat", teks: pesanGalat(e) }),
+  });
+  const kunciDraft = (jenis: string, kunci: string) => `${jenis}|${kunci}`;
+  const simpanDraft = (v: any) => setDraftHarian((saatIni) => ({
+    ...saatIni, [kunciDraft(v.jenis, v.kunci)]: v,
+  }));
+  const hapusDraft = (jenis: string, kunci: string) => setDraftHarian((saatIni) => {
+    const berikutnya = { ...saatIni };
+    delete berikutnya[kunciDraft(jenis, kunci)];
+    return berikutnya;
+  });
   const batal = useMutation({
     mutationFn: (v: any) => kirimMetode(
       `/api/rekonsiliasi/keputusan?jenis=${encodeURIComponent(v.jenis)}` +
@@ -238,7 +285,8 @@ export default function Rekonsiliasi() {
   });
 
   const bisa = q.data?.bisa_revisi === true;
-  const sedang = simpan.isPending || batal.isPending;
+  const sedang = simpan.isPending || simpanMassal.isPending || batal.isPending;
+  const revisiTertunda = Object.values(draftHarian);
   const harian: Baris[] = q.data?.harian ?? [];
   const diketahui: Baris[] = q.data?.diketahui ?? [];
   const takCocok = harian.filter((h) => !h.cocok);
@@ -327,6 +375,25 @@ export default function Rekonsiliasi() {
                 {sudahDirevisi.length} {t("direvisi")}
               </b></>}
             </p>
+            {bisa && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] px-3 py-2">
+                <p className="text-xs text-[#64676C]">
+                  {revisiTertunda.length
+                    ? `${revisiTertunda.length} ${t("revisi disiapkan, belum disimpan")}.`
+                    : t("Pilih sumber dan isi alasan pada semua baris terlebih dahulu; revisi akan disimpan sekaligus.")}
+                </p>
+                <button type="button" className={kelasTombolAnalisa}
+                  disabled={!revisiTertunda.length || sedang}
+                  onClick={() => {
+                    if (window.confirm(`${t("Simpan semua revisi tertunda")}? (${revisiTertunda.length})`)) {
+                      simpanMassal.mutate(revisiTertunda);
+                    }
+                  }}>
+                  {simpanMassal.isPending ? `⏳ ${t("Menyimpan…")}`
+                    : `${t("Simpan semua revisi")} (${revisiTertunda.length})`}
+                </button>
+              </div>
+            )}
             <div className="max-h-80 overflow-auto">
               <table className="w-full min-w-[1160px] text-xs">
                 <thead className="sticky top-0 bg-white">
@@ -342,7 +409,7 @@ export default function Rekonsiliasi() {
                 <tbody>
                   {harian.map((h: Baris) => (
                     <tr key={h.kunci}
-                        className={`border-b border-[#EDEFF2] align-top ${h.cocok ? "" : "bg-[#FFFBEB]"} ${h.direvisi ? "border-l-2 border-l-[#15803D]" : ""}`}>
+                        className={`border-b border-[#EDEFF2] align-top ${draftHarian[kunciDraft("harian", h.kunci)] ? "bg-[#FFF7ED]" : h.cocok ? "" : "bg-[#FFFBEB]"} ${h.direvisi ? "border-l-2 border-l-[#15803D]" : ""}`}>
                       <td className="py-1">{fmtTanggal(h.tanggal)}</td>
                       <td className="text-right font-mono">{fmtAngka(h.dry_tiket_kg, 0)}</td>
                       <td className="text-right font-mono">{fmtAngka(h.qty_pembelian_kg, 0)}</td>
@@ -355,7 +422,10 @@ export default function Rekonsiliasi() {
                           <FormKeputusan baris={h} jenis="harian" satuan="kg"
                                          bisa={bisa} sedang={sedang} epoch={epochRevisi}
                                          simpan={(v) => simpan.mutate(v)}
-                                         batal={(v) => batal.mutate(v)} />
+                                         batal={(v) => batal.mutate(v)}
+                                         massal draft={draftHarian[kunciDraft("harian", h.kunci)]}
+                                         simpanDraft={simpanDraft}
+                                         hapusDraft={() => hapusDraft("harian", h.kunci)} />
                         )}
                       </td>
                     </tr>

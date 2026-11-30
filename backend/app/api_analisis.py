@@ -154,6 +154,11 @@ class RekonsiliasiKeputusanMasuk(BaseModel):
     alasan: str | None = Field(default=None, max_length=300)
 
 
+class RekonsiliasiKeputusanMassalMasuk(BaseModel):
+    """Simpan sekaligus keputusan harian yang sudah disiapkan di layar."""
+    items: list[RekonsiliasiKeputusanMasuk] = Field(min_length=1, max_length=500)
+
+
 def _boleh_revisi(request: Request) -> bool:
     """Hanya admin terautentikasi boleh menyimpan keputusan."""
     try:
@@ -3241,6 +3246,9 @@ def pasang_router(app, ambil_session):
         if sampai:
             kunci = [k for k in kunci if k <= _bulan(sampai, "sampai")]
 
+        kurs_bulanan = PencariBerlaku([
+            (k.berlaku_dari, k) for k in session.scalars(select(Kurs))
+        ])
         baris = []
         for (th, bl) in kunci:
             h = stok_bulan.get((th, bl))
@@ -3274,6 +3282,11 @@ def pasang_router(app, ambil_session):
                 "sicom": m.sicom_usc if m else None,
                 "op_price": m.harga_beli_usc if m else None,
                 "op_margin": m.op_margin_usc if m else None,
+                # Kurs akhir bulan: baris terbaru yang berlaku sampai tanggal terakhir bulan.
+                "kurs_idr_per_usd": (
+                    float(kurs_bulanan.pada(akhir_kalender).idr_per_usd)
+                    if kurs_bulanan.pada(akhir_kalender) else None
+                ),
             })
         # Tonase disediakan dalam dua satuan sekaligus: MT (*_ton, nilai lama
         # tetap ada supaya layar/tes lama aman) dan kg (*_kg). 1 MT = 1.000 kg.
@@ -3471,6 +3484,72 @@ def pasang_router(app, ambil_session):
             "pesan": (f"Revisi {kunci} tersimpan: "
                       f"{data.sumber_benar} dipakai. Data asli tidak diubah."),
         }
+
+    @router.post("/rekonsiliasi/keputusan/bulk")
+    def simpan_keputusan_rekonsiliasi_massal(data: RekonsiliasiKeputusanMassalMasuk,
+                                               request: Request,
+                                               session: Session = dep):
+        """Validasi semua revisi harian, lalu simpan seluruh batch secara atomik."""
+        wajib_admin(request)
+        if any(item.jenis != "harian" for item in data.items):
+            raise HTTPException(422, "Simpan massal hanya menerima revisi harian tiket vs pembelian.")
+        keys = [item.kunci.strip() for item in data.items]
+        if len(set(keys)) != len(keys):
+            raise HTTPException(422, "Batch memuat tanggal yang sama lebih dari sekali.")
+
+        # Validasi seluruh batch dahulu supaya satu baris tak sah tidak
+        # menyebabkan sebagian revisi tersimpan.
+        tervalidasi = [(_validasi_keputusan(item, session), item)
+                       for item in data.items]
+        pengguna = info_pengguna(request) or {}
+        siapa = pengguna.get("sub") or "dev"
+        tersimpan = tidak_berubah = 0
+        for baris, item in tervalidasi:
+            kunci = baris["kunci"]
+            alasan = (item.alasan or "").strip() or None
+            lama = session.scalar(select(KoreksiRekonsiliasi).where(
+                KoreksiRekonsiliasi.jenis == "harian",
+                KoreksiRekonsiliasi.kunci == kunci))
+            if lama and lama.sumber_benar == item.sumber_benar and (lama.alasan or None) == alasan:
+                tidak_berubah += 1
+                continue
+            sebelum = None
+            if lama is None:
+                keputusan = KoreksiRekonsiliasi(jenis="harian", kunci=kunci)
+                session.add(keputusan)
+                aksi = "tambah"
+            else:
+                keputusan = lama
+                sebelum = {"sumber_benar": lama.sumber_benar,
+                           "alasan": lama.alasan, "oleh": lama.updated_by}
+                aksi = "ubah"
+            keputusan.sumber_benar = item.sumber_benar
+            keputusan.alasan = alasan
+            keputusan.updated_by = siapa
+            keputusan.updated_at = dt.datetime.utcnow()
+            session.flush()
+            opsi = next((o for o in baris["pilihan_sumber"]
+                         if o["kode"] == item.sumber_benar), None)
+            nilai_dipakai = opsi["nilai_kg"] if opsi else None
+            catat_audit(session, siapa, aksi, "rekonsiliasi_koreksi", {
+                "jenis": "harian", "kunci": kunci,
+                "sumber_benar": item.sumber_benar, "alasan": alasan,
+                "nilai_tiket": baris["pilihan_sumber"][0]["nilai_kg"],
+                "nilai_lawan": baris["pilihan_sumber"][1]["nilai_kg"],
+                "selisih_asli": baris["selisih_asli_kg"],
+                "selisih_efektif": 0.0, "nilai_dipakai": nilai_dipakai,
+                "sebelumnya": sebelum,
+            })
+            tersimpan += 1
+
+        if tersimpan:
+            evaluasi_alarm(session)
+            session.commit()
+        return {"status": "tersimpan", "jumlah_tersimpan": tersimpan,
+                "jumlah_tidak_berubah": tidak_berubah,
+                "pesan": (f"{tersimpan} revisi harian tersimpan sekaligus" +
+                          (f"; {tidak_berubah} sudah sama." if tidak_berubah else ".") +
+                          " Data sumber asli tidak diubah.")}
 
     @router.delete("/rekonsiliasi/keputusan")
     def hapus_keputusan_rekonsiliasi(request: Request,

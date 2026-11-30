@@ -64,9 +64,9 @@ def _referensi(sumber: str | None) -> bool:
 def analisa_rca(bentuk: list[dict]) -> dict:
     """Hitung perubahan bulanan dan susun RCA dalam format 6 bagian.
 
-    Estimasi nilai margin = Intake (ton) × 1.000 (kg/ton) × Margin (US¢/kg)
-    ÷ 100 (US¢/US$), yaitu Intake × Margin × 10 US$. Ini nilai indikatif
-    sebelum biaya olah/logistik, bukan laba bersih.
+    Estimasi nilai margin = Intake (ton) × Margin (US¢/kg) × 10 = US$;
+    estimasi rupiah = US$ × kurs IDR/USD akhir bulan. Keduanya indikatif,
+    belum memperhitungkan biaya olah/logistik dan bukan laba bersih.
     """
     baris = sorted(bentuk, key=_key)
     if not baris:
@@ -104,6 +104,9 @@ def analisa_rca(bentuk: list[dict]) -> dict:
                                   else "normal" if src else "tidak diketahui"),
             "estimasi_total_margin_usd": round(intake * margin * 10, 2)
             if intake is not None and margin is not None else None,
+            "kurs_idr_per_usd": _n(b.get("kurs_idr_per_usd")),
+            "estimasi_total_margin_idr": round(intake * margin * 10 * _n(b.get("kurs_idr_per_usd")), 0)
+            if intake is not None and margin is not None and _n(b.get("kurs_idr_per_usd")) is not None else None,
             "days_of_cover": round(stock / (intake / 30), 2)
             if stock is not None and intake is not None and intake > 0 else None,
             "selisih_stok_safety_ton": round(stock - safety, 3)
@@ -124,6 +127,8 @@ def analisa_rca(bentuk: list[dict]) -> dict:
     margin_ada = [r for r in per_bulan if r["op_margin"] is not None]
     estimasi = [r["estimasi_total_margin_usd"] for r in per_bulan
                 if r["estimasi_total_margin_usd"] is not None]
+    estimasi_idr = [r["estimasi_total_margin_idr"] for r in per_bulan
+                    if r["estimasi_total_margin_idr"] is not None]
     sumber_ref = [r for r in intake_ada if _referensi(r["sumber_intake"])]
     terakhir = per_bulan[-1]
 
@@ -344,5 +349,7 @@ def analisa_rca(bentuk: list[dict]) -> dict:
         "per_bulan": per_bulan,
         "catatan_margin": "OP Margin = SICOM − OP Price, belum termasuk biaya olah dan logistik.",
         "estimasi_total_margin_usd": round(sum(estimasi), 2),
+        "estimasi_total_margin_idr": round(sum(estimasi_idr), 0) if estimasi_idr else None,
+        "jumlah_bulan_kurs_tersedia": len(estimasi_idr),
         "jumlah_bulan_referensi": len(sumber_ref),
     }

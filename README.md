@@ -10,7 +10,7 @@ US¢/kg, basis berat kering).
 - Tema & identitas visual (palet, logo, aturan): `docs/TEMA.md`
 - **Serah terima proyek** (untuk pengganti): `docs/SERAH_TERIMA.md`
 
-Status: **V.0.7** — halaman depan **Margin Performance**: strip angka kunci
+Status: **V.0.10** — halaman depan **Margin Performance**: strip angka kunci
 (OP Margin vs target, SICOM, Days of Cover, intake) + panel "perlu perhatian
 hari ini". Di menu **Analisis**, kartu **Penerimaan karet** punya
 **rincian per bulan** (bulan × vendor/provinsi/kabupaten/kecamatan/desa) bila

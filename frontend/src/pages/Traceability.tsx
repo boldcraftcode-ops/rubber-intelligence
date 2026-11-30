@@ -376,6 +376,8 @@ export default function Traceability() {
   const [gapDistrict, setGapDistrict] = useState("");
   const [gapSubdistrict, setGapSubdistrict] = useState("");
   const [hasilScanGap, setHasilScanGap] = useState<any[] | null>(null);
+  const [koreksiGapTersimpan, setKoreksiGapTersimpan] = useState<Record<string, any>>({});
+  const [gapKoreksiSukses, setGapKoreksiSukses] = useState<any | null>(null);
   const [scanGapSedang, setScanGapSedang] = useState(false);
   const [galatScanGap, setGalatScanGap] = useState<string | null>(null);
   const [editingOrigin, setEditingOrigin] = useState<any | null>(null);
@@ -392,6 +394,7 @@ export default function Traceability() {
     setGapSubdistrict("");
     setHasilScanGap(null);
     setGalatScanGap(null);
+    setGapKoreksiSukses(null);
   };
   const bukaRincianGap = (row: BarisGap) => {
     setGapTerpilih(row);
@@ -537,6 +540,11 @@ export default function Traceability() {
     },
     enabled: Boolean(koreksiGap && gapKabupaten && gapDistrict),
   });
+  const kunciGrupGap = (group: any) => [
+    group.source_key?.kabupaten_norm || "",
+    group.source_key?.kecamatan_norm || "",
+    group.source_key?.desa_norm || "",
+  ].join("|");
   const simpanKoreksiGap = useMutation({
     mutationFn: ({ kelompok, target, district, row }: { kelompok: any; target: string | null; district: string; row: BarisGap }) =>
       ambilJson(`/api/traceability/gap-correction?${query}`, {
@@ -553,7 +561,30 @@ export default function Traceability() {
           target_desa_norm: target,
         }),
       }),
-    onSuccess: async () => {
+    onSuccess: async (data: any, variables: { kelompok: any; target: string | null; district: string; row: BarisGap }) => {
+      const kunci = kunciGrupGap(variables.kelompok);
+      const tersimpan = {
+        sebelum: `${variables.kelompok.source_kabupaten} · ${variables.kelompok.source_kecamatan} · ${variables.kelompok.source_desa}`,
+        sesudah: data.target
+          ? `${data.target.kabupaten} · ${data.target.kecamatan} · ${data.target.desa}`
+          : "Pemetaan dihapus",
+        dihapus: !variables.target,
+        dry_kg: variables.kelompok.dry_kg,
+        ticket_lines: variables.kelompok.ticket_lines,
+      };
+      setKoreksiGapTersimpan((saatIni) => {
+        const berikutnya = { ...saatIni };
+        if (tersimpan.dihapus) delete berikutnya[kunci];
+        else berikutnya[kunci] = tersimpan;
+        return berikutnya;
+      });
+      setGapKoreksiSukses(tersimpan);
+      if (!tersimpan.dihapus) {
+        setHasilScanGap((saatIni) => saatIni?.map((hasil) =>
+          kunciGrupGap(hasil.group) === kunci
+            ? { ...hasil, pemetaan_tersimpan: tersimpan } : hasil) ?? null);
+      }
+      setGalatScanGap(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["traceability"] }),
         queryClient.invalidateQueries({ queryKey: ["traceability-gap-detail"] }),
@@ -562,11 +593,13 @@ export default function Traceability() {
       ]);
       tutupKoreksiGap();
     },
+    onError: (error: unknown) => setGalatScanGap((error as Error).message || "Koreksi tidak tersimpan."),
   });
   const scanSalahKetikGap = async (kelompok: any[]) => {
     if (gapLevel !== "Desa/Kelurahan") return;
     setScanGapSedang(true);
     setGalatScanGap(null);
+    setGapKoreksiSukses(null);
     setHasilScanGap(null);
     try {
       const hasil: any[] = [];
@@ -987,16 +1020,26 @@ export default function Traceability() {
                         onClick={scanSeluruhSubdistrict}>{scanGapSedang ? "Memindai semua sub-district…" : hasilScanGap ? "Scan ulang semua" : "Scan for mistyped"}</button>
                     </div>
                     {galatScanGap && <p role="alert" className="mt-2 text-[10px] text-[#B42318]">{galatScanGap}</p>}
+                    {gapKoreksiSukses && <div role="status" className="mt-2 rounded-sm border border-[#A6F4C5] bg-[#ECFDF3] px-3 py-2 text-[10px] text-[#027A48]">
+                      <b>✓ {gapKoreksiSukses.dihapus ? "Pemetaan dihapus." : "Pemetaan tersimpan dan diterapkan."}</b> {gapKoreksiSukses.sebelum} → {gapKoreksiSukses.sesudah} · {fmtJumlah(gapKoreksiSukses.ticket_lines)} baris tiket · {fmtFieldBerat(gapKoreksiSukses.dry_kg, "dry_kg")} kg. Data intake asli tetap tidak diubah; KPI dan daftar gap diperbarui.
+                    </div>}
                     {hasilScanGap && <div className="mt-3 space-y-2">
                       <p className="text-[10px] font-semibold text-[#344054]">Hasil scan: {fmtJumlah(hasilScanGap.filter((hasil) => (hasil.check.candidates ?? []).some((k: KandidatScdf) => k.same_regency)).length)} dari {fmtJumlah(hasilScanGap.length)} kombinasi memiliki kandidat pada Kabupaten/Kota yang sama.</p>
-                      {hasilScanGap.map(({ group, row, check }) => {
+                      {hasilScanGap.map(({ group, row, check, pemetaan_tersimpan }) => {
                         const kandidat = (check.candidates ?? []).find((k: KandidatScdf) => k.same_regency) as KandidatScdf | undefined;
+                        const pemetaan = pemetaan_tersimpan || koreksiGapTersimpan[kunciGrupGap(group)]
+                          || (group.manual_correction && group.target_saat_ini ? {
+                            sesudah: `${group.target_saat_ini.kabupaten} · ${group.target_saat_ini.kecamatan} · ${group.target_saat_ini.desa}`,
+                            ticket_lines: group.ticket_lines, dry_kg: group.dry_kg,
+                          } : null);
                         return <div key={`${row?.path}/${JSON.stringify(group.source_key)}`} className="rounded-sm border border-[#D1D5DB] bg-white p-2 text-[10px]">
                           <p><b>Sebelum:</b> {group.source_kabupaten} · {group.source_kecamatan} · {group.source_desa} <span className="text-[#667085]">({fmtFieldBerat(group.dry_kg, "dry_kg")} kg; {fmtJumlah(group.ticket_lines)} baris)</span></p>
                           {kandidat ? <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded bg-[#F8F9FC] px-2 py-1">
                             <span><b>Sesudah (saran):</b> {kandidat.kabupaten} · {kandidat.kecamatan} · {kandidat.desa} <span className="text-[#667085]">· Skor kemiripan {fmtPersen(kandidat.score_pct)}%</span></span>
-                            <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
-                              onClick={() => setujuiSaranGap(group, kandidat, row)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>
+                            {pemetaan ? <span className="rounded-sm border border-[#A6F4C5] bg-[#ECFDF3] px-2 py-1 font-semibold text-[#027A48]">
+                              ✓ Pemetaan tersimpan{pemetaan.sesudah ? ` · ${pemetaan.sesudah}` : ""}
+                            </span> : <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
+                              onClick={() => setujuiSaranGap(group, kandidat, row)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>}
                           </div> : <p className="mt-1 text-[#667085]">{check.status === "cocok" ? "Nama sudah ada di SCDF; telusuri kemungkinan gap pada parent atau data tiket." : "Tidak ada kandidat aman pada Kabupaten/Kota yang sama; lakukan koreksi manual."}</p>}
                         </div>;
                       })}
@@ -1061,16 +1104,26 @@ export default function Traceability() {
                             onClick={() => scanSalahKetikGap(kelompok)}>{scanGapSedang ? "Memindai…" : hasilScanGap ? "Scan ulang" : "Scan for mistyped"}</button>
                         </div>
                         {galatScanGap && <p role="alert" className="mt-2 text-[10px] text-[#B42318]">{galatScanGap}</p>}
+                        {gapKoreksiSukses && <div role="status" className="mt-2 rounded-sm border border-[#A6F4C5] bg-[#ECFDF3] px-3 py-2 text-[10px] text-[#027A48]">
+                          <b>✓ {gapKoreksiSukses.dihapus ? "Pemetaan dihapus." : "Pemetaan tersimpan dan diterapkan."}</b> {gapKoreksiSukses.sebelum} → {gapKoreksiSukses.sesudah} · {fmtJumlah(gapKoreksiSukses.ticket_lines)} baris tiket · {fmtFieldBerat(gapKoreksiSukses.dry_kg, "dry_kg")} kg. Data intake asli tetap tidak diubah; KPI dan daftar gap diperbarui.
+                        </div>}
                         {hasilScanGap && <div className="mt-3 space-y-2">
                           <p className="text-[10px] font-semibold text-[#344054]">Hasil: {fmtJumlah(hasilScanGap.filter((hasil) => (hasil.check.candidates ?? []).some((k: KandidatScdf) => k.same_regency)).length)} kombinasi memiliki kandidat dalam Kabupaten/Kota yang sama.</p>
-                          {hasilScanGap.map(({ group, check }) => {
+                          {hasilScanGap.map(({ group, check, pemetaan_tersimpan }) => {
                             const kandidatAman = (check.candidates ?? []).filter((k: KandidatScdf) => k.same_regency).slice(0, 3) as KandidatScdf[];
+                            const pemetaan = pemetaan_tersimpan || koreksiGapTersimpan[kunciGrupGap(group)]
+                              || (group.manual_correction && group.target_saat_ini ? {
+                                sesudah: `${group.target_saat_ini.kabupaten} · ${group.target_saat_ini.kecamatan} · ${group.target_saat_ini.desa}`,
+                                ticket_lines: group.ticket_lines, dry_kg: group.dry_kg,
+                              } : null);
                             return <div key={JSON.stringify(group.source_key)} className="rounded-sm border border-[#D1D5DB] bg-white p-2 text-[10px]">
                               <p><b>Sebelum:</b> {group.source_kabupaten} · {group.source_kecamatan} · {group.source_desa} <span className="text-[#667085]">({fmtFieldBerat(group.dry_kg, "dry_kg")} kg; {fmtJumlah(group.ticket_lines)} baris)</span></p>
                               {kandidatAman.length ? kandidatAman.map((k: KandidatScdf) => <div key={k.ref_id} className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded bg-[#F8F9FC] px-2 py-1">
                                 <span><b>Sesudah:</b> {k.kabupaten} · {k.kecamatan} · {k.desa} <span className="text-[#667085]">· Skor kemiripan {fmtPersen(k.score_pct)}%</span></span>
-                                <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
-                                  onClick={() => setujuiSaranGap(group, k)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>
+                                {pemetaan ? <span className="rounded-sm border border-[#A6F4C5] bg-[#ECFDF3] px-2 py-1 font-semibold text-[#027A48]">
+                                  ✓ Pemetaan tersimpan{pemetaan.sesudah ? ` · ${pemetaan.sesudah}` : ""}
+                                </span> : <button type="button" className="rounded-sm border border-[#175CD3] px-2 py-1 font-semibold text-[#175CD3] disabled:opacity-50" disabled={simpanKoreksiGap.isPending}
+                                  onClick={() => setujuiSaranGap(group, k)}>{simpanKoreksiGap.isPending ? "Menyimpan…" : "Setujui & terapkan"}</button>}
                               </div>) : <p className="mt-1 text-[#667085]">{check.status === "cocok" ? "Ejaan sudah cocok pada referensi SCDF; periksa hierarki atau kelengkapan tiket." : "Tidak ditemukan kandidat aman dalam Kabupaten/Kota yang sama. Periksa manual melalui tombol Perbaiki."}</p>}
                             </div>;
                           })}

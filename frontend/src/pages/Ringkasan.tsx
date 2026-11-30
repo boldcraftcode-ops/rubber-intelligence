@@ -194,12 +194,42 @@ function PanelRCA({ url, tutup }: { url: string; tutup: () => void }) {
               {q.data.keterbatasan.map((x: string, i: number) => <li key={i}>{x}</li>)}
               <li>Untuk menguji akar sebab: tambahkan data harga pesaing/pengepul, pemakaian dan produksi bulanan, cuaca, stok terverifikasi, serta tiket per pemasok/wilayah.</li>
             </ul>)}
+            {bagian("Estimasi nilai margin dalam rupiah", <>
+              <p className="mb-2 text-xs leading-relaxed text-[#64676C]">
+                Rumus: intake kering (ton) × OP Margin (US¢/kg) × 10 = estimasi US$; lalu dikali kurs IDR/USD akhir bulan. Ini estimasi nilai margin indikatif, bukan laba bersih; belum termasuk biaya olah/logistik.
+              </p>
+              <div className="mb-3 rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3">
+                <p className="text-xs text-[#64676C]">Total periode terpilih</p>
+                <p className="mt-1 text-xl font-bold text-[#1D2434]">
+                  {q.data.estimasi_total_margin_idr == null ? "Kurs belum tersedia"
+                    : fmtUang(q.data.estimasi_total_margin_idr, 0)}
+                </p>
+                <p className="mt-1 text-[11px] text-[#64676C]">
+                  Kurs tersedia untuk {q.data.jumlah_bulan_kurs_tersedia} dari {q.data.per_bulan.length} bulan.
+                  {q.data.jumlah_bulan_kurs_tersedia < q.data.per_bulan.length
+                    ? " Bulan tanpa kurs tidak dimasukkan ke total." : ""}
+                </p>
+              </div>
+              <div className="h-72 w-full" role="img" aria-label="Grafik estimasi nilai margin per bulan dalam rupiah">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={q.data.per_bulan.filter((r: any) => r.estimasi_total_margin_idr != null)} margin={{ top: 8, right: 18, left: 18, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E4E5E8" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v: number) => fmtJumlah(v / 1_000_000, 0)}
+                      label={{ value: "Rp juta", angle: -90, position: "insideLeft", fontSize: 11 }} />
+                    <Tooltip formatter={(v: any) => [fmtUang(Number(v), 0), "Estimasi margin"]}
+                      labelFormatter={(label) => `Periode ${label}`} />
+                    <Bar dataKey="estimasi_total_margin_idr" name="Estimasi margin (Rp)" fill="#FF1313" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </>)}
             {bagian("Perhitungan bulanan (MoM)", <>
-              <p className="mb-2 text-xs text-[#64676C]">Δ MoM ditampilkan hanya untuk bulan kalender berurutan. Estimasi nilai margin = intake ton × margin US¢/kg × 10; bukan laba bersih.</p>
+              <p className="mb-2 text-xs text-[#64676C]">Δ MoM ditampilkan hanya untuk bulan kalender berurutan. Estimasi nilai margin = intake ton × margin US¢/kg × 10; konversi rupiah memakai kurs akhir bulan. Bukan laba bersih.</p>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1500px] border-collapse text-xs">
+                <table className="w-full min-w-[1850px] border-collapse text-xs">
                   <thead><tr className="border-b border-[#E4E5E8] text-left text-[#64676C]">
-                    {["Bulan", "Intake ton", "Δ Intake ton", "SICOM", "Δ SICOM", "OP Price", "Δ OP Price", "Margin", "Δ Margin", "Estimasi margin US$", "RM Stock ton", "Status stok", "Gap safety ton", "Cover hari", "Sumber intake"].map(h => <th key={h} className="px-2 py-2">{h}</th>)}
+                    {["Bulan", "Intake ton", "Δ Intake ton", "SICOM", "Δ SICOM", "OP Price", "Δ OP Price", "Margin", "Δ Margin", "Estimasi margin US$", "Kurs akhir bulan", "Estimasi margin Rp", "RM Stock ton", "Status stok", "Gap safety ton", "Cover hari", "Sumber intake"].map(h => <th key={h} className="px-2 py-2">{h}</th>)}
                   </tr></thead>
                   <tbody>{q.data.per_bulan.map((r: any) => (
                     <tr key={`${r.tahun}-${r.bulan}`} className="border-b border-[#E4E5E8] text-[#1D2434]">
@@ -208,7 +238,7 @@ function PanelRCA({ url, tutup }: { url: string; tutup: () => void }) {
                       <td className="px-2 text-right">{fmt(r.sicom, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_sicom, 3) : "—"}</td>
                       <td className="px-2 text-right">{fmt(r.op_price, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_op_price, 3) : "—"}</td>
                       <td className="px-2 text-right">{fmt(r.op_margin, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_op_margin, 3) : "—"}</td>
-                      <td className="px-2 text-right">{fmt(r.estimasi_total_margin_usd, 2)}</td><td className="px-2 text-right">{fmt(r.rm_stock_ton, 3)}</td><td className="px-2">{r.rm_stock_ton == null ? "—" : r.stok_sebagian ? "Sebagian" : "Akhir bulan"}</td>
+                      <td className="px-2 text-right">{fmt(r.estimasi_total_margin_usd, 2)}</td><td className="px-2 text-right">{r.kurs_idr_per_usd == null ? "—" : fmt(r.kurs_idr_per_usd, 2)}</td><td className="px-2 text-right">{r.estimasi_total_margin_idr == null ? "—" : fmtUang(r.estimasi_total_margin_idr, 0)}</td><td className="px-2 text-right">{fmt(r.rm_stock_ton, 3)}</td><td className="px-2">{r.rm_stock_ton == null ? "—" : r.stok_sebagian ? "Sebagian" : "Akhir bulan"}</td>
                       <td className="px-2 text-right">{fmt(r.selisih_stok_safety_ton, 3)}</td><td className="px-2 text-right">{fmt(r.days_of_cover, 2)}</td>
                       <td className="px-2">{r.sumber_intake || "—"}{r.keandalan_intake.startsWith("lebih rendah") ? " · keandalan lebih rendah" : ""}</td>
                     </tr>

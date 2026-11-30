@@ -44,6 +44,20 @@ def test_mom_margin_estimasi_cover_dan_gap_dihitung():
     assert any(x["jenis"] == "Keandalan intake lebih rendah" for x in hasil["anomali"])
 
 
+def test_estimasi_rupiah_menggunakan_kurs_akhir_bulan():
+    data = _data()
+    data[0]["kurs_idr_per_usd"] = 15000
+    data[1]["kurs_idr_per_usd"] = 16000
+    data[2]["kurs_idr_per_usd"] = 16500
+    hasil = analisa_rca(data)
+    jan, feb, mar = hasil["per_bulan"]
+    assert jan["estimasi_total_margin_idr"] == 150_000_000
+    assert feb["estimasi_total_margin_idr"] == 96_000_000
+    assert mar["estimasi_total_margin_idr"] == 26_400_000
+    assert hasil["estimasi_total_margin_idr"] == 272_400_000
+    assert hasil["jumlah_bulan_kurs_tersedia"] == 3
+
+
 def test_format_rca_memenuhi_kriteria_hipotesis_dan_target():
     hasil = analisa_rca(_data())
     assert hasil["ada_data"] is True
