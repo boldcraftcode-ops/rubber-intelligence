@@ -36,6 +36,9 @@ KOLOM_BARU: dict[str, list[tuple[str, str]]] = {
     "pengguna": [
         ("foto_profil", "TEXT"),
     ],
+    "harga_grade": [
+        ("berlaku_sampai", "DATE"),
+    ],
     "tiket_baris": [
         ("kabupaten_norm", "VARCHAR(120)"),
         ("kecamatan_norm", "VARCHAR(120)"),
@@ -114,3 +117,12 @@ def isi_kunci_traceability(engine: Engine) -> int:
         if jumlah:
             session.commit()
     return jumlah
+
+
+def pastikan_tabel_preferensi(engine: Engine) -> None:
+    """Buat tabel preferensi bila belum ada tanpa mengubah tabel operasional."""
+    from ..models import Base, PreferensiBawaan, PreferensiPengguna
+
+    Base.metadata.create_all(
+        engine, tables=[PreferensiBawaan.__table__, PreferensiPengguna.__table__],
+        checkfirst=True)

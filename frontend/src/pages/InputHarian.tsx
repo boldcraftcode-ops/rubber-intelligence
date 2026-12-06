@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Pesan, ambilJson, fmtAngka, fmtTanggal, hariIni,
@@ -7,14 +7,52 @@ import {
 import { useBahasa } from "../i18n";
 
 const pengisiSekarang = () => localStorage.getItem("op-margin.pengisi") || "?";
+const fmtBulanKurs = (tanggal: string) => `${tanggal.slice(5, 7)}/${tanggal.slice(0, 4)}`;
 
 /** Angka gaya Indonesia: "1.571,5" -> 1571.5 */
 const bacaAngka = (teks: string) =>
   Number(teks.replace(/\./g, "").replace(",", "."));
 
-const ke = (id: string) =>
+const ke = (id: string) => {
+  const gerakDikurangi = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   (document.getElementById(id) as HTMLElement | null)
-    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    ?.scrollIntoView({ behavior: gerakDikurangi ? "auto" : "smooth", block: "start" });
+};
+
+function useSorotBaris() {
+  const [baris, setBaris] = useState<{ kunci: string; giliran: number } | null>(null);
+  const giliran = useRef(0);
+  useEffect(() => {
+    if (!baris) return;
+    const timer = window.setTimeout(() => setBaris(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [baris]);
+  return {
+    tandai: (kunci: string) => setBaris({ kunci, giliran: ++giliran.current }),
+    kelas: (kunci: string) => baris?.kunci === kunci ? "baris-tersimpan" : "",
+  };
+}
+
+function NotifikasiSimpan({ jenis, teks }: { jenis: "sukses" | "error"; teks: string }) {
+  const [tampil, setTampil] = useState(true);
+  useEffect(() => {
+    if (jenis !== "sukses") return;
+    const timer = window.setTimeout(() => setTampil(false), 3600);
+    return () => window.clearTimeout(timer);
+  }, [jenis]);
+  if (!tampil) return null;
+  if (jenis === "error") return <Pesan jenis="error" teks={teks} />;
+  return <p role="status" className="toast-sisi-masuk mt-3 rounded-sm border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-sm text-[#15803D]">✓ {teks}</p>;
+}
+
+function TombolSimpan({ sedang, selesai, label }: { sedang: boolean; selesai: boolean; label: string }) {
+  const { t } = useBahasa();
+  return (
+    <button type="submit" className={`${kelasTombol} min-w-[170px]`} disabled={sedang} aria-live="polite">
+      {sedang ? t("Menyimpan…") : selesai ? <><span aria-hidden="true">✓</span> {t("Tersimpan")}</> : label}
+    </button>
+  );
+}
 
 /* ============================================================
    Panel kesegaran: 5 sumber + tanggal yang belum terisi
@@ -47,7 +85,7 @@ function PanelKesegaran({ data, isiStok, isiBeli }: {
 }) {
   const { t } = useBahasa();
   return (
-    <section className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
+    <section data-animasi-kartu className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
       <h2 className="text-lg font-semibold text-[#1D2434]">
         {t("Kesegaran data hari ini")}
       </h2>
@@ -63,7 +101,7 @@ function PanelKesegaran({ data, isiStok, isiBeli }: {
                  : "border-[#E4E5E8] bg-[#F8F8F8]"}`}>
             <p className="text-xs text-[#64676C]">{s.sumber}</p>
             <p className="font-semibold text-[#1D2434]">
-              {s.tanggal_terakhir ? fmtTanggal(s.tanggal_terakhir) : "–"}
+              {s.tanggal_terakhir ? s.sumber === "Kurs" ? fmtBulanKurs(s.tanggal_terakhir) : fmtTanggal(s.tanggal_terakhir) : "–"}
             </p>
             <p className="text-xs text-[#64676C]">
               {s.umur_hari !== null
@@ -72,7 +110,7 @@ function PanelKesegaran({ data, isiStok, isiBeli }: {
               {s.terlambat && <span className="ml-1 font-semibold">⚠</span>}
             </p>
             <p className="mt-1 text-[10px] uppercase tracking-wide text-[#9AA0A6]">
-              {s.wajib_harian ? t("wajib harian") : t("saat berubah")}
+              {s.wajib_harian ? t("wajib harian") : s.sumber === "Kurs" ? t("bulanan") : t("saat berubah")}
             </p>
           </div>
         ))}
@@ -130,6 +168,7 @@ function KartuStok({ pengisi, tanggal, setTanggal, ringkas }: {
   const [satuan, setSatuan] = useState<"ton" | "kg">("ton");
   const [catatan, setCatatan] = useState("");
   const [info, setInfo] = useState<{ jenis: "sukses" | "error"; teks: string } | null>(null);
+  const sorotBaris = useSorotBaris();
   const [hasil, setHasil] = useState<any>(null);
 
   const grade = useQuery({
@@ -146,6 +185,7 @@ function KartuStok({ pengisi, tanggal, setTanggal, ringkas }: {
     }),
     onSuccess: (d) => {
       setInfo({ jenis: "sukses", teks: d.pesan });
+      sorotBaris.tandai(`${tanggal}|${jenis || "ALL"}`);
       setHasil(d.ringkasan);
       setNilai("");
       setCatatan("");
@@ -160,7 +200,7 @@ function KartuStok({ pengisi, tanggal, setTanggal, ringkas }: {
   const terakhir = ringkas?.stok_terakhir;
 
   return (
-    <section id="form-stok" className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
+    <section data-animasi-kartu id="form-stok" className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
       <h2 className="text-lg font-semibold text-[#1D2434]">{t("Stok harian")}</h2>
       <p className="mb-4 text-sm text-[#64676C]">
         {t("Satu angka per hari. Dipakai untuk Days of Cover, rasio safety, dan alarm stok — supaya tidak menunggu unggahan Excel.")}
@@ -229,12 +269,10 @@ function KartuStok({ pengisi, tanggal, setTanggal, ringkas }: {
                  onChange={(e) => setCatatan(e.target.value)} />
         </div>
         <div className="sm:col-span-4">
-          <button className={kelasTombol} disabled={simpan.isPending}>
-            {simpan.isPending ? t("Menyimpan…") : t("Simpan stok")}
-          </button>
+          <TombolSimpan sedang={simpan.isPending} selesai={simpan.isSuccess} label={t("Simpan stok")} />
         </div>
       </form>
-      {info && <Pesan jenis={info.jenis} teks={info.teks} />}
+      {info && <NotifikasiSimpan key={`${info.jenis}-${info.teks}`} jenis={info.jenis} teks={info.teks} />}
 
       {hasil && (
         <p className="mt-2 rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] px-3 py-2 text-xs text-[#64676C]">
@@ -259,7 +297,7 @@ function KartuStok({ pengisi, tanggal, setTanggal, ringkas }: {
         </thead>
         <tbody>
           {(ringkas?.riwayat_stok ?? []).map((r) => (
-            <tr key={`${r.tanggal}-${r.item_code}`} className="border-b border-[#EDEFF2]">
+            <tr key={`${r.tanggal}-${r.item_code}`} className={`border-b border-[#EDEFF2] ${sorotBaris.kelas(`${r.tanggal}|${r.item_code || "ALL"}`)}`}>
               <td className="py-1">{fmtTanggal(r.tanggal)}</td>
               <td className="py-1 text-[#64676C]">{r.item_code || t("Total")}</td>
               <td className="py-1 text-right font-mono">{fmtAngka(r.stok_kg, 0)}</td>
@@ -290,6 +328,7 @@ function KartuPembelian({ pengisi, tanggal, setTanggal, ringkas }: {
   const [qty, setQty] = useState("");
   const [amount, setAmount] = useState("");
   const [info, setInfo] = useState<{ jenis: "sukses" | "error"; teks: string } | null>(null);
+  const sorotBaris = useSorotBaris();
   const [hasil, setHasil] = useState<any>(null);
 
   const grade = useQuery({
@@ -313,6 +352,10 @@ function KartuPembelian({ pengisi, tanggal, setTanggal, ringkas }: {
     }),
     onSuccess: (d) => {
       setInfo({ jenis: "sukses", teks: d.pesan });
+      const item = tingkat === "total" ? "ALL" : kodeGrade;
+      const vendorBaru = tingkat === "vendor" || tingkat === "tiket" ? kodeVendor : "";
+      const tiketBaru = tingkat === "tiket" ? noTiket : "";
+      sorotBaris.tandai([tanggal, item, vendorBaru, tiketBaru].join("|"));
       setHasil(d);
       setQty(""); setAmount("");
       qc.invalidateQueries({ queryKey: ["input-harian"] });
@@ -327,7 +370,7 @@ function KartuPembelian({ pengisi, tanggal, setTanggal, ringkas }: {
   const butuhVendor = tingkat === "vendor" || tingkat === "tiket";
 
   return (
-    <section id="form-beli" className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
+    <section data-animasi-kartu id="form-beli" className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
       <h2 className="text-lg font-semibold text-[#1D2434]">{t("Pembelian harian")}</h2>
       <p className="mb-4 text-sm text-[#64676C]">
         {t("Isi qty kering & amount; harga Rp/kg, harga US¢/kg, dan margin harian dihitung sendiri memakai kurs & SICOM yang berlaku.")}
@@ -406,16 +449,14 @@ function KartuPembelian({ pengisi, tanggal, setTanggal, ringkas }: {
                  onChange={(e) => setAmount(e.target.value)} />
         </div>
         <div className="flex items-end">
-          <button className={kelasTombol} disabled={simpan.isPending}>
-            {simpan.isPending ? t("Menyimpan…") : t("Simpan pembelian")}
-          </button>
+          <TombolSimpan sedang={simpan.isPending} selesai={simpan.isSuccess} label={t("Simpan pembelian")} />
         </div>
       </form>
 
       <p className="mt-2 text-xs text-[#64676C]">
         {t("Jangan campur baris “Total hari” dengan baris per grade/vendor/tiket pada tanggal yang sama — pilih satu cara saja supaya tidak terhitung dua kali.")}
       </p>
-      {info && <Pesan jenis={info.jenis} teks={info.teks} />}
+      {info && <NotifikasiSimpan key={`${info.jenis}-${info.teks}`} jenis={info.jenis} teks={info.teks} />}
 
       {hasil && (
         <p className="mt-2 rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] px-3 py-2 text-xs text-[#64676C]">
@@ -445,7 +486,7 @@ function KartuPembelian({ pengisi, tanggal, setTanggal, ringkas }: {
         </thead>
         <tbody>
           {(ringkas?.riwayat_pembelian ?? []).map((r, i) => (
-            <tr key={`${r.tanggal}-${i}`} className="border-b border-[#EDEFF2]">
+            <tr key={`${r.tanggal}-${i}`} className={`border-b border-[#EDEFF2] ${sorotBaris.kelas([r.tanggal, r.item_code, r.kode_vendor, r.ticket_no].join("|"))}`}>
               <td className="py-1">{fmtTanggal(r.tanggal)}</td>
               <td className="py-1 text-[#64676C]">
                 {r.item_code === "ALL" ? t("Total hari")
@@ -476,6 +517,7 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
   const [harga, setHarga] = useState("");
   const [kontrak, setKontrak] = useState("");
   const [info, setInfo] = useState<{ jenis: "sukses" | "error"; teks: string } | null>(null);
+  const sorotBaris = useSorotBaris();
 
   const riwayat = useQuery({
     queryKey: ["sicom"], queryFn: () => ambilJson("/api/sicom?limit=10"),
@@ -488,6 +530,7 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
     }),
     onSuccess: (d) => {
       setInfo({ jenis: "sukses", teks: d.pesan });
+      sorotBaris.tandai(tanggal);
       setHarga("");
       qc.invalidateQueries({ queryKey: ["sicom"] });
       qc.invalidateQueries({ queryKey: ["input-harian"] });
@@ -497,7 +540,7 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
   });
 
   return (
-    <section className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
+    <section data-animasi-kartu className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
       <h2 className="text-lg font-semibold text-[#1D2434]">{t("SICOM harian (TSR20)")}</h2>
       <p className="mb-4 text-sm text-[#64676C]">
         {t("Dicek tiap hari dari website SICOM. Hari libur otomatis memakai harga terakhir — tidak perlu diisi.")}
@@ -529,12 +572,10 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
                  value={kontrak} onChange={(e) => setKontrak(e.target.value)} />
         </div>
         <div className="sm:col-span-3">
-          <button className={kelasTombol} disabled={simpan.isPending}>
-            {simpan.isPending ? t("Menyimpan…") : t("Simpan SICOM")}
-          </button>
+          <TombolSimpan sedang={simpan.isPending} selesai={simpan.isSuccess} label={t("Simpan SICOM")} />
         </div>
       </form>
-      {info && <Pesan jenis={info.jenis} teks={info.teks} />}
+      {info && <NotifikasiSimpan key={`${info.jenis}-${info.teks}`} jenis={info.jenis} teks={info.teks} />}
 
       <h3 className="mt-5 mb-2 text-sm font-semibold text-[#1D2434]">
         {t("10 hari terakhir")}
@@ -549,7 +590,7 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
         </thead>
         <tbody>
           {riwayat.data?.map((b: any) => (
-            <tr key={b.tanggal} className="border-b border-[#EDEFF2]">
+            <tr key={b.tanggal} className={`border-b border-[#EDEFF2] ${sorotBaris.kelas(b.tanggal)}`}>
               <td className="py-1">{fmtTanggal(b.tanggal)}</td>
               <td className="py-1 text-right font-mono">{fmtAngka(b.usc_per_kg, 2)}</td>
               <td className="py-1 pl-4 text-[#64676C]">{b.sumber ?? "-"}</td>
@@ -567,9 +608,10 @@ function KartuSicom({ pengisi }: { pengisi: string }) {
 function KartuKurs({ pengisi }: { pengisi: string }) {
   const qc = useQueryClient();
   const { t } = useBahasa();
-  const [berlakuDari, setBerlakuDari] = useState(hariIni());
+  const [bulanBerlaku, setBulanBerlaku] = useState(hariIni().slice(0, 7));
   const [nilai, setNilai] = useState("");
   const [info, setInfo] = useState<{ jenis: "sukses" | "error"; teks: string } | null>(null);
+  const sorotBaris = useSorotBaris();
 
   const riwayat = useQuery({
     queryKey: ["kurs"], queryFn: () => ambilJson("/api/kurs?limit=10"),
@@ -577,11 +619,12 @@ function KartuKurs({ pengisi }: { pengisi: string }) {
 
   const simpan = useMutation({
     mutationFn: () => kirimJson("/api/kurs", {
-      berlaku_dari: berlakuDari, idr_per_usd: bacaAngka(nilai),
+      berlaku_dari: `${bulanBerlaku}-01`, idr_per_usd: bacaAngka(nilai),
       pengisi: pengisi || "?",
     }),
     onSuccess: (d) => {
       setInfo({ jenis: "sukses", teks: d.pesan });
+      sorotBaris.tandai(`${bulanBerlaku}-01`);
       setNilai("");
       qc.invalidateQueries({ queryKey: ["kurs"] });
       qc.invalidateQueries({ queryKey: ["input-harian"] });
@@ -591,10 +634,10 @@ function KartuKurs({ pengisi }: { pengisi: string }) {
   });
 
   return (
-    <section className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
+    <section data-animasi-kartu className="rounded-sm bg-white p-5 shadow-sm border border-[#E4E5E8]">
       <h2 className="text-lg font-semibold text-[#1D2434]">{t("Kurs USD/IDR")}</h2>
       <p className="mb-4 text-sm text-[#64676C]">
-        {t("Ditetapkan perusahaan dari data bank. Isi hanya saat kurs berubah — berlaku sejak tanggal yang dipilih (boleh di tengah bulan).")}
+        {t("Kurs referensi diisi bulanan. Nilai berlaku mulai bulan yang dipilih sampai ada kurs bulanan baru.")}
       </p>
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-3"
             onSubmit={(e) => {
@@ -607,9 +650,9 @@ function KartuKurs({ pengisi }: { pengisi: string }) {
               simpan.mutate();
             }}>
         <div>
-          <label className={kelasLabel}>{t("Berlaku sejak")}</label>
-          <input type="date" className={kelasInput} value={berlakuDari}
-                 onChange={(e) => setBerlakuDari(e.target.value)} required />
+          <label className={kelasLabel}>{t("Bulan berlaku")}</label>
+          <input type="month" className={kelasInput} value={bulanBerlaku}
+                 onChange={(e) => setBulanBerlaku(e.target.value)} required />
         </div>
         <div>
           <label className={kelasLabel}>{t("Kurs (IDR per USD)")}</label>
@@ -618,12 +661,10 @@ function KartuKurs({ pengisi }: { pengisi: string }) {
                  onChange={(e) => setNilai(e.target.value)} />
         </div>
         <div className="flex items-end">
-          <button className={kelasTombol} disabled={simpan.isPending}>
-            {simpan.isPending ? t("Menyimpan…") : t("Simpan kurs")}
-          </button>
+          <TombolSimpan sedang={simpan.isPending} selesai={simpan.isSuccess} label={t("Simpan kurs")} />
         </div>
       </form>
-      {info && <Pesan jenis={info.jenis} teks={info.teks} />}
+      {info && <NotifikasiSimpan key={`${info.jenis}-${info.teks}`} jenis={info.jenis} teks={info.teks} />}
 
       <h3 className="mt-5 mb-2 text-sm font-semibold text-[#1D2434]">
         {t("10 perubahan terakhir")}
@@ -631,15 +672,15 @@ function KartuKurs({ pengisi }: { pengisi: string }) {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-[#E4E5E8] text-left text-[#64676C]">
-            <th className="py-1">{t("Berlaku sejak")}</th>
+            <th className="py-1">{t("Bulan berlaku")}</th>
             <th className="py-1 text-right">IDR/USD</th>
             <th className="py-1 pl-4">{t("Sumber")}</th>
           </tr>
         </thead>
         <tbody>
           {riwayat.data?.map((b: any) => (
-            <tr key={b.berlaku_dari} className="border-b border-[#EDEFF2]">
-              <td className="py-1">{fmtTanggal(b.berlaku_dari)}</td>
+            <tr key={b.berlaku_dari} className={`border-b border-[#EDEFF2] ${sorotBaris.kelas(b.berlaku_dari)}`}>
+              <td className="py-1">{fmtBulanKurs(b.berlaku_dari)}</td>
               <td className="py-1 text-right font-mono">{fmtAngka(b.idr_per_usd, 0)}</td>
               <td className="py-1 pl-4 text-[#64676C]">{b.sumber ?? "-"}</td>
             </tr>

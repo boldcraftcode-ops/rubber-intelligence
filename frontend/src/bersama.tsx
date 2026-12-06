@@ -2,19 +2,162 @@ import { createContext, ReactNode, useContext, useEffect, useRef, useState } fro
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { bahasaSekarang, useBahasa } from "./i18n";
 
-/* ---------- format angka mengikuti bahasa aktif ---------- */
-export const fmtAngka = (n: number | null | undefined, desimal = 4) =>
-  n === null || n === undefined
+/* ---------- format tampilan mengikuti preferensi pengguna ---------- */
+export type PreferensiFormat = {
+  desimal_angka: number;
+  desimal_persen: number;
+  satuan_berat: "kg" | "ton" | "otomatis";
+  pemisah_desimal: "," | "."; format_tanggal: "dd/mm/yyyy" | "mm/dd/yyyy" | "yyyy-mm-dd";
+  angka_ringkas: boolean; tema: "terang" | "gelap" | "sistem"; kepadatan: "nyaman" | "ringkas";
+  ukuran_huruf: "kecil" | "normal" | "besar"; kurangi_animasi: boolean;
+  halaman_awal: "ringkasan" | "analisis" | "stok" | "traceability";
+  baris_per_halaman: 10 | 25 | 50 | 100; ingat_filter: boolean; pemisah_csv: "," | ";";
+};
+
+export const PREFERENSI_TAMPILAN_BAKU: PreferensiFormat = {
+  desimal_angka: 3, desimal_persen: 1, satuan_berat: "otomatis",
+  pemisah_desimal: ",", format_tanggal: "dd/mm/yyyy", angka_ringkas: false,
+  tema: "terang", kepadatan: "nyaman", ukuran_huruf: "normal", kurangi_animasi: false,
+  halaman_awal: "ringkasan", baris_per_halaman: 25, ingat_filter: true, pemisah_csv: ",",
+};
+let preferensiFormatAktif = PREFERENSI_TAMPILAN_BAKU;
+
+export function aturPreferensiFormat(nilai?: Partial<PreferensiFormat>) {
+  preferensiFormatAktif = { ...PREFERENSI_TAMPILAN_BAKU, ...nilai };
+}
+
+const formatLokal = () => bahasaSekarang() === "id" ? "id-ID" : "en-US";
+export const fmtAngka = (n: number | null | undefined, desimal?: number) =>
+  n === null || n === undefined || !Number.isFinite(n)
     ? "–"
-    : new Intl.NumberFormat(bahasaSekarang() === "id" ? "id-ID" : "en-US", {
-        minimumFractionDigits: desimal,
-        maximumFractionDigits: desimal,
-      }).format(n);
+    : new Intl.NumberFormat(formatLokal(), {
+        minimumFractionDigits: desimal ?? preferensiFormatAktif.desimal_angka,
+        maximumFractionDigits: desimal ?? preferensiFormatAktif.desimal_angka,
+      }).formatToParts(n).map((part) => part.type === "decimal" ? preferensiFormatAktif.pemisah_desimal : part.value).join("");
+
+export const fmtJumlah = (n: number | null | undefined, _desimalLama?: number) =>
+  fmtAngka(n, preferensiFormatAktif.desimal_angka);
+export const fmtHarga = (n: number | null | undefined, _desimalLama?: number) =>
+  fmtAngka(n, preferensiFormatAktif.desimal_angka);
+export const fmtPersen = (n: number | null | undefined) =>
+  n === null || n === undefined || !Number.isFinite(n)
+    ? "–" : fmtAngka(n, preferensiFormatAktif.desimal_persen);
+export const fmtUang = (n: number | null | undefined, desimal?: number) =>
+  n === null || n === undefined || !Number.isFinite(n) ? "–" : new Intl.NumberFormat(formatLokal(), {
+    style: "currency", currency: "IDR", minimumFractionDigits: desimal ?? preferensiFormatAktif.desimal_angka,
+    maximumFractionDigits: desimal ?? preferensiFormatAktif.desimal_angka,
+  }).format(n);
+
+export const labelSatuanBerat = () => {
+  const satuan = preferensiFormatAktif.satuan_berat;
+  if (satuan === "kg") return "kg";
+  return bahasaSekarang() === "id" ? "ton" : "MT";
+};
+
+/** Berat masuk dalam kilogram; konversi angka dan label dilakukan bersama. */
+export const fmtBerat = (kg: number | null | undefined, _desimalLama?: number) => {
+  if (kg === null || kg === undefined || !Number.isFinite(kg)) return "–";
+  const satuan = preferensiFormatAktif.satuan_berat === "otomatis"
+    ? kg < 1000 ? "kg" : "ton"
+    : preferensiFormatAktif.satuan_berat;
+  const nilai = satuan === "kg" ? kg : kg / 1000;
+  const label = satuan === "kg" ? "kg" : bahasaSekarang() === "id" ? "ton" : "MT";
+  return `${fmtAngka(nilai, preferensiFormatAktif.desimal_angka)} ${label}`;
+};
 
 export const fmtTanggal = (iso: string) => {
   const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
+  switch (preferensiFormatAktif.format_tanggal) {
+    case "mm/dd/yyyy": return `${m}/${d}/${y}`;
+    case "yyyy-mm-dd": return `${y}-${m}-${d}`;
+    default: return `${d}/${m}/${y}`;
+  }
 };
+
+export const fmtAngkaRingkas = (n: number | null | undefined) => {
+  if (n == null || !Number.isFinite(n)) return "–";
+  if (!preferensiFormatAktif.angka_ringkas || Math.abs(n) < 1_000_000) return fmtJumlah(n);
+  const juta = n / 1_000_000;
+  return `${fmtAngka(juta, Math.abs(juta) < 10 ? 1 : 0)} ${bahasaSekarang() === "id" ? "jt" : "M"}`;
+};
+
+/** Menginterpolasi angka dari nilai sebelumnya, tanpa mengubah format tampilan
+ *  pemanggil (fmtAngka tetap menentukan desimal dan locale). */
+export function useCountUp(nilai: number | null | undefined, durasi = 240) {
+  const [nilaiTampil, setNilaiTampil] = useState<number | null>(null);
+  const [arah, setArah] = useState<"naik" | "turun" | null>(null);
+  const [kilat, setKilat] = useState(false);
+  const nilaiBerjalan = useRef<number | null>(null);
+  const nilaiSasaran = useRef<number | null>(null);
+  const bingkai = useRef<number | null>(null);
+  const timerKilat = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (bingkai.current !== null) cancelAnimationFrame(bingkai.current);
+    if (timerKilat.current !== null) window.clearTimeout(timerKilat.current);
+    if (nilai === null || nilai === undefined || !Number.isFinite(nilai)) {
+      nilaiBerjalan.current = null;
+      nilaiSasaran.current = null;
+      setNilaiTampil(null);
+      setArah(null);
+      setKilat(false);
+      return;
+    }
+
+    const lama = nilaiSasaran.current;
+    const awal = nilaiBerjalan.current ?? 0;
+    const arahBaru = lama === null || nilai === lama ? null : nilai > lama ? "naik" : "turun";
+    nilaiSasaran.current = nilai;
+    if (arahBaru) {
+      setArah(arahBaru);
+      setKilat(true);
+      timerKilat.current = window.setTimeout(() => {
+        setKilat(false);
+        setArah(null);
+        timerKilat.current = null;
+      }, 260);
+    } else {
+      setArah(null);
+      setKilat(false);
+    }
+
+    const gerakDikurangi = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (awal === nilai || gerakDikurangi) {
+      nilaiBerjalan.current = nilai;
+      setNilaiTampil(nilai);
+      return;
+    }
+
+    const mulai = performance.now();
+    const langkah = (kini: number) => {
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        bingkai.current = null;
+        nilaiBerjalan.current = nilai;
+        setNilaiTampil(nilai);
+        return;
+      }
+      const porsi = Math.min(1, (kini - mulai) / durasi);
+      const halus = 1 - Math.pow(1 - porsi, 3);
+      const nilaiInterpole = awal + (nilai - awal) * halus;
+      nilaiBerjalan.current = nilaiInterpole;
+      setNilaiTampil(nilaiInterpole);
+      if (porsi < 1) bingkai.current = requestAnimationFrame(langkah);
+      else {
+        bingkai.current = null;
+        nilaiBerjalan.current = nilai;
+        setNilaiTampil(nilai);
+      }
+    };
+    bingkai.current = requestAnimationFrame(langkah);
+
+    return () => {
+      if (bingkai.current !== null) cancelAnimationFrame(bingkai.current);
+      if (timerKilat.current !== null) window.clearTimeout(timerKilat.current);
+    };
+  }, [nilai, durasi]);
+
+  return { nilai: nilaiTampil, arah, kilat };
+}
 
 export const NAMA_BULAN = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -62,7 +205,10 @@ const kepalaSesi = (): Record<string, string> => {
 };
 
 export async function ambilJson(url: string, init: RequestInit = {}) {
-  const headers = new Headers(kepalaSesi());
+  // Ambil token yang dipakai request ini agar respons 401 dari request lama
+  // (mis. cek sesi sebelum login) tidak menghapus token hasil login terbaru.
+  const tokenDipakai = tokenSesi();
+  const headers = new Headers(tokenDipakai ? { Authorization: `Bearer ${tokenDipakai}` } : {});
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   const r = await fetch(urlApi(url), {
     ...init,
@@ -70,7 +216,8 @@ export async function ambilJson(url: string, init: RequestInit = {}) {
     headers,
   });
   if (r.status === 401) {
-    simpanToken(null);   // token kedaluwarsa/tidak sah: jangan dipakai lagi
+    // Jangan biarkan respons 401 lama / tanpa sesi menghapus token login baru.
+    if (tokenDipakai && tokenSesi() === tokenDipakai) simpanToken(null);
     let detail = "Belum login. Silakan masuk dengan username dan sandi Anda.";
     try { detail = (await r.json()).detail ?? detail; } catch { /* abaikan */ }
     throw galatApi(detail, 401);
@@ -171,6 +318,94 @@ export const kelasTombolKecil =
 export const kelasTombolNav =
   "rounded-sm border border-[#D5D7DB] bg-[#1D2434] px-2.5 py-1 text-xs font-semibold " +
   "text-white hover:bg-[#2A3345] transition-colors";
+
+/** Blok shimmer ringan; alasan: memberi bentuk dan lokasi konten sebelum data
+ *  kartu tersedia tanpa menyamarkan area yang sedang dimuat. */
+export function Kerangka({ className = "" }: { className?: string }) {
+  return <span aria-hidden="true" className={`kerangka-shimmer ${className}`} />;
+}
+
+export function KerangkaMuatKartu({ className = "" }: { className?: string }) {
+  const { t } = useBahasa();
+  return (
+    <div role="status" aria-label={t("Sedang memuat data…")} className={`space-y-3 py-2 ${className}`}>
+      <span className="sr-only">{t("Sedang memuat data…")}</span>
+      <Kerangka className="h-5 w-1/3" />
+      <Kerangka className="h-10 w-2/3" />
+      <div className="grid grid-cols-3 gap-3">
+        <Kerangka className="h-4 w-full" />
+        <Kerangka className="h-4 w-4/5" />
+        <Kerangka className="h-4 w-3/4" />
+      </div>
+    </div>
+  );
+}
+
+/** Placeholder singkat untuk tabel utama; sengaja hanya beberapa baris agar
+ *  tabel intake besar tidak membuat ribuan elemen shimmer. */
+export function KerangkaMuatTabel({ kolom = 10, baris = 4 }: { kolom?: number; baris?: number }) {
+  const { t } = useBahasa();
+  const lebarKolom = `repeat(${Math.max(1, kolom)}, minmax(0, 1fr))`;
+  return (
+    <>
+      <tr>
+        <td colSpan={kolom} className="sr-only">
+          <span role="status" aria-live="polite">{t("Sedang memuat data…")}</span>
+        </td>
+      </tr>
+      {Array.from({ length: baris }, (_, indeks) => (
+        <tr key={indeks} aria-hidden="true" className="border-t border-[#EDEFF2]">
+          <td colSpan={kolom} className="px-3 py-2">
+            <div className="grid gap-2" style={{ gridTemplateColumns: lebarKolom }}>
+              {Array.from({ length: Math.max(1, kolom) }, (_, sel) => (
+                <Kerangka key={sel} className={`h-3 ${sel === 0 ? "w-3/4" : sel % 3 === indeks % 3 ? "w-4/5" : "w-1/2"}`} />
+              ))}
+            </div>
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
+export function PengukurAmbang({ label, nilai, ambang, nilaiTeks, ambangTeks }: {
+  label: string;
+  nilai: number | null | undefined;
+  ambang: number | null | undefined;
+  nilaiTeks: string;
+  ambangTeks: string;
+}) {
+  const { t } = useBahasa();
+  const rasio = nilai != null && ambang != null && ambang > 0
+    ? nilai / ambang : null;
+  const [skala, setSkala] = useState(0);
+  useEffect(() => {
+    setSkala(rasio == null ? 0 : Math.max(0, Math.min(1, rasio / 1.5)));
+  }, [rasio]);
+  if (rasio == null || !Number.isFinite(rasio)) return null;
+
+  const aman = rasio >= 1;
+  const status = t(aman ? "Di atas ambang" : "Di bawah ambang");
+  return (
+    <div className="mt-2 space-y-1.5">
+      <div className="flex items-center justify-between gap-1 text-[9px] leading-tight">
+        <span className="text-[#64676C]">{t(label)}</span>
+        <span className={`whitespace-nowrap font-semibold tabular-nums ${aman ? "text-[#15803D]" : "text-[#FF1313]"}`}>
+          {aman ? "▲" : "▼"} {status} · {nilaiTeks}/{ambangTeks}
+        </span>
+      </div>
+      <div role="progressbar" aria-label={t(label)} aria-valuemin={0} aria-valuemax={150}
+           aria-valuenow={Math.max(0, Math.min(150, rasio * 100))}
+           aria-valuetext={`${status}: ${nilaiTeks} / ${ambangTeks}`}
+           className="relative h-2 rounded-full bg-[#EDEFF2]">
+        <span aria-hidden="true"
+              className={`absolute inset-y-0 left-0 w-full origin-left rounded-full ${aman ? "bg-[#15803D]" : "bg-[#FF1313]"} pengukur-isi`}
+              style={{ transform: `scaleX(${skala})` }} />
+        <span aria-hidden="true" className="absolute left-2/3 top-[-2px] h-3 w-[2px] rounded bg-[#1D2434]" />
+      </div>
+    </div>
+  );
+}
 
 export function Pesan({ jenis, teks }: { jenis: "sukses" | "error"; teks: string }) {
   return (
@@ -372,7 +607,7 @@ export function useQueryKartu<TData = any>(opsi: any) {
 
 export function KartuMuatSaatDiminta({ judul, anak, siap = true,
                                       setelahDiminta, kunciRefreshTambahan = [],
-                                      letakRefresh = "header", otomatis = false }: {
+                                      letakRefresh = "header", otomatis = true }: {
   judul: string;
   keterangan?: string;
   anak: ReactNode;
@@ -433,7 +668,7 @@ export function KartuMuatSaatDiminta({ judul, anak, siap = true,
   };
 
   return (
-    <div className="space-y-2">
+    <div data-animasi-kartu className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-[#E4E5E8] bg-white px-3 py-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[#1D2434]">{t(judul)}</p>
@@ -499,8 +734,8 @@ export function Kartu({ idMetrik, judul, keterangan, urlEkspor, qsJelaskan, anak
                        border border-[#E4E5E8]">
       <div className="flex items-start justify-between gap-3 mb-1">
         <div>
-          <h2 className="text-lg font-semibold text-[#1D2434]">{judul}</h2>
-          {keterangan && <p className="text-sm text-[#64676C]">{keterangan}</p>}
+          <h2 className="text-lg font-semibold text-[#1D2434]">{t(judul)}</h2>
+          {keterangan && <p className="text-sm text-[#64676C]">{t(keterangan)}</p>}
         </div>
         <div className="flex gap-2 shrink-0">
           <button className={`${kelasTombolKecil} border-[#FF1313]`} onClick={() => setBuka(true)}>
@@ -682,7 +917,7 @@ export function PilihRentangBulan({ dari, sampai, setDari, setSampai,
     const bulan = `${tahun}-${String(sekarang.getMonth() + 1).padStart(2, "0")}`;
     const rentang: Record<string, [string, string]> = {
       semua: ["", ""],
-      tahun: [`${tahun}-01`, `${tahun}-12`],
+      tahun: [`${tahun}-01`, bulan],
       bulan: [bulan, bulan],
       semester1: [`${tahun}-01`, `${tahun}-06`],
       semester2: [`${tahun}-07`, `${tahun}-12`],

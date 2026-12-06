@@ -109,6 +109,54 @@ def test_get_menyediakan_pilihan_sumber_dan_status_awal(klien):
     assert [o["kode"] for o in h["pilihan_sumber"]] == ["tiket", "pembelian"]
 
 
+def test_simpan_massal_harian_atomik_dan_mencatat_semua_revisi(klien):
+    k, Sesi = klien
+    tanggal_kedua = TANGGAL - dt.timedelta(days=1)
+    with Sesi() as s:
+        s.add(TiketBaris(
+            ticket_no="TEST-REK-2", line_seq=1, ticket_date=tanggal_kedua,
+            kode_vendor="VTEST", wet_kg=Decimal("1600"), drc_pct=50.0,
+            dry_kg=Decimal("800"), tiket_nol=False))
+        s.add(Pembelian(
+            tanggal=tanggal_kedua, item_code="ALL", kode_vendor="", ticket_no="",
+            qty_kering_kg=Decimal("700"), amount_rp=Decimal("900000")))
+        s.commit()
+
+    try:
+        items = [
+            {"jenis": "harian", "kunci": KUNCI_HARIAN,
+             "sumber_benar": "pembelian", "alasan": "Batch pertama"},
+            {"jenis": "harian", "kunci": tanggal_kedua.isoformat(),
+             "sumber_benar": "tiket", "alasan": "Batch kedua"},
+        ]
+        gagal = k.post("/api/rekonsiliasi/keputusan/bulk", json={
+            "items": [items[0], {**items[1], "kunci": "2030-01-01"}]})
+        assert gagal.status_code == 422
+        with Sesi() as s:
+            assert s.scalar(select(KoreksiRekonsiliasi).where(
+                KoreksiRekonsiliasi.jenis == "harian",
+                KoreksiRekonsiliasi.kunci == KUNCI_HARIAN)) is None
+
+        r = k.post("/api/rekonsiliasi/keputusan/bulk", json={"items": items})
+        assert r.status_code == 200, r.text
+        assert r.json()["jumlah_tersimpan"] == 2
+        assert _harian(k, KUNCI_HARIAN)["sumber_dipakai"] == "pembelian"
+        assert _harian(k, tanggal_kedua.isoformat())["sumber_dipakai"] == "tiket"
+        with Sesi() as s:
+            assert s.scalar(select(TiketBaris).where(
+                TiketBaris.ticket_no == "TEST-REK-1")).dry_kg == Decimal("1000.000")
+            assert len(list(s.scalars(select(AuditLog).where(
+                AuditLog.objek == "rekonsiliasi_koreksi")))) >= 2
+    finally:
+        with Sesi() as s:
+            s.execute(delete(KoreksiRekonsiliasi).where(
+                KoreksiRekonsiliasi.jenis == "harian",
+                KoreksiRekonsiliasi.kunci == tanggal_kedua.isoformat()))
+            s.execute(delete(TiketBaris).where(TiketBaris.ticket_no == "TEST-REK-2"))
+            s.execute(delete(Pembelian).where(Pembelian.tanggal == tanggal_kedua))
+            s.commit()
+
+
 def test_keputusan_harian_menutup_selisih_tanpa_mengubah_data_sumber(klien):
     k, Sesi = klien
     r = k.post("/api/rekonsiliasi/keputusan", json={

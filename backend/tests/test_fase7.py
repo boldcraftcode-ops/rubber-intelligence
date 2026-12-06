@@ -1,12 +1,15 @@
 """Tes Fase 7: master grade (menu isi grade) & harga per grade (form + bulk)."""
 import datetime as dt
 import io
+from decimal import Decimal
 
 import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from app.models import HargaGrade, TiketBaris
 
 from app.main import buat_app
 
@@ -69,6 +72,117 @@ def test_harga_grade_form_dan_terkini(klien):
     riwayat = klien.get("/api/harga-grade").json()
     slab2 = [b for b in riwayat if b["item_code"] == "SLAB2"]
     assert len(slab2) == 1 and slab2[0]["harga_rp_per_kg"] == 28500
+
+
+def test_harga_slab_membentuk_harga_slab1_slab2_slab3_dan_ttsr(klien):
+    grades = ["SLAB", "SLAB1", "SLAB1 TTSR", "SLAB2", "SLAB2 TTSR", "SLAB3", "SLAB3 TTSR"]
+    for code in grades:
+        assert klien.post("/api/grade", json={"item_code": code}).status_code == 200
+    r = klien.post("/api/harga-grade", json={
+        "tanggal": "2026-10-15",
+        "baris": [{"item_code": "SLAB", "harga_rp_per_kg": 30000}],
+        "pengisi": "admin-uji"})
+    assert r.status_code == 200
+    data = klien.get("/api/harga-grade/terkini", params={"tanggal": "2026-10-16"}).json()
+    harga = {row["item_code"]: row["harga_rp_per_kg"] for row in data["baris"]}
+    assert harga["SLAB1"] == harga["SLAB1 TTSR"] == 30000
+    assert harga["SLAB2"] == harga["SLAB2 TTSR"] == 29700
+    assert harga["SLAB3"] == harga["SLAB3 TTSR"] == 27700
+
+
+def test_harga_grade_masa_berlaku_sampai(klien):
+    klien.post("/api/grade", json={"item_code": "SLAB"})
+    klien.post("/api/grade", json={"item_code": "SLAB1"})
+    tersimpan = klien.post("/api/harga-grade", json={
+        "tanggal": "2026-10-15", "berlaku_sampai": "2026-10-20",
+        "baris": [{"item_code": "SLAB", "harga_rp_per_kg": 30000}],
+    })
+    assert tersimpan.status_code == 200
+    selama = klien.get("/api/harga-grade/terkini", params={"tanggal": "2026-10-20"}).json()
+    sesudah = klien.get("/api/harga-grade/terkini", params={"tanggal": "2026-10-21"}).json()
+    assert {b["item_code"]: b["harga_rp_per_kg"] for b in selama["baris"]}["SLAB1"] == 30000
+    assert {b["item_code"]: b["harga_rp_per_kg"] for b in sesudah["baris"]}["SLAB1"] is None
+    invalid = klien.post("/api/harga-grade", json={
+        "tanggal": "2026-10-15", "berlaku_sampai": "2026-10-14",
+        "baris": [{"item_code": "SLAB", "harga_rp_per_kg": 30000}],
+    })
+    assert invalid.status_code == 422
+
+
+def test_api_ringkasan_pembelian_menampilkan_kelengkapan_dan_perbandingan(tmp_path):
+    engine = create_engine("sqlite://", future=True,
+                           connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    klien = TestClient(buat_app(engine))
+    klien.post("/api/grade", json={"item_code": "SLAB1"})
+    klien.post("/api/vendor", json={"kode": "V1", "nama_baku": "Vendor Satu"})
+    klien.post("/api/vendor", json={"kode": "V2", "nama_baku": "Vendor Dua"})
+    with Session(engine) as session:
+        session.add_all([
+            TiketBaris(ticket_no="A", line_seq=1, ticket_date=dt.date(2026, 10, 15),
+                      kode_vendor="V1", item_code="SLAB1", dry_kg=100),
+            TiketBaris(ticket_no="B", line_seq=1, ticket_date=dt.date(2026, 10, 16),
+                      kode_vendor="V1", item_code="SLAB2", dry_kg=50),
+            TiketBaris(ticket_no="C", line_seq=1, ticket_date=dt.date(2026, 10, 15),
+                      kode_vendor="V2", item_code="SLAB1", dry_kg=50),
+            HargaGrade(tanggal=dt.date(2026, 10, 1), item_code="SLAB1",
+                       harga_rp_per_kg=Decimal("20000")),
+        ])
+        session.commit()
+    hasil = klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16"})
+    assert hasil.status_code == 200
+    periode = hasil.json()["periode"]
+    assert periode["qty_kering_kg"] == 150
+    assert periode["estimasi_rp"] == 3_000_000
+    assert periode["hari_lengkap"] == 1 and periode["hari_belum_lengkap"] == 1
+    assert periode["harian"][1]["grade_tanpa_harga"] == ["SLAB2"]
+    assert hasil.json()["sebelumnya"]["total_hari"] == 0
+    vendor = klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"}).json()["periode"]
+    assert vendor["qty_kering_kg"] == 50 and vendor["estimasi_rp"] == 1_000_000
+    # Rentang lebih dari satu tahun juga diterima untuk laporan historis.
+    assert klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2025-01-01", "sampai": "2026-01-01"}).status_code == 200
+    assert klien.get("/api/pembelian/ringkasan", params={
+        "dari": "2023-01-01", "sampai": "2026-12-31"}).status_code == 200
+    ekspor = klien.get("/api/pembelian/ringkasan.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2"})
+    assert ekspor.status_code == 200
+    assert "spreadsheetml.sheet" in ekspor.headers["content-type"]
+    wb = openpyxl.load_workbook(io.BytesIO(ekspor.content), read_only=True)
+    assert wb.sheetnames == ["Ringkasan", "Rincian harian-grade", "Perbandingan"]
+    assert wb["Ringkasan"]["C2"].value == "V2"
+    laporan = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "ringkasan,bulanan_grade"})
+    assert laporan.status_code == 200
+    wb_laporan = openpyxl.load_workbook(io.BytesIO(laporan.content), read_only=True)
+    assert wb_laporan.sheetnames == ["Ringkasan", "Rincian Bulanan-grade"]
+    assert wb_laporan["Ringkasan"]["C5"].value == "V2"
+    assert wb_laporan["Ringkasan"]["D5"].value == "Vendor Dua"
+    assert wb_laporan["Rincian Bulanan-grade"]["A5"].value == "V2"
+    assert wb_laporan["Rincian Bulanan-grade"]["B5"].value == "Vendor Dua"
+    assert wb_laporan["Rincian Bulanan-grade"]["D5"].value == "SLAB1"
+    assert wb_laporan["Rincian Bulanan-grade"]["H5"].value == 1_000_000
+    harian_saja = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "bagian": "harian_grade"})
+    wb_harian = openpyxl.load_workbook(io.BytesIO(harian_saja.content), read_only=True)
+    assert wb_harian.sheetnames == ["Rincian Harian-grade"]
+    harian_vendor = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "harian_grade"})
+    wb_harian_vendor = openpyxl.load_workbook(io.BytesIO(harian_vendor.content), read_only=True)
+    assert wb_harian_vendor["Rincian Harian-grade"]["B2"].value == "V2"
+    assert wb_harian_vendor["Rincian Harian-grade"]["C2"].value == "Vendor Dua"
+    perbandingan = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2026-10-15", "sampai": "2026-10-16", "kode_vendor": "V2",
+        "bagian": "perbandingan"})
+    wb_perbandingan = openpyxl.load_workbook(io.BytesIO(perbandingan.content), read_only=True)
+    assert wb_perbandingan["Perbandingan"]["B2"].value == "V2"
+    assert wb_perbandingan["Perbandingan"]["C2"].value == "Vendor Dua"
+    ekspor_lintas_tahun = klien.get("/api/pembelian/laporan-khusus.xlsx", params={
+        "dari": "2023-01-01", "sampai": "2026-12-31", "bagian": "ringkasan"})
+    assert ekspor_lintas_tahun.status_code == 200
 
 
 def test_harga_grade_tolak_grade_tak_dikenal(klien):

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dehydrate, hydrate, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Ringkasan from "./pages/Ringkasan";
 import Analisis from "./pages/Analisis";
@@ -21,7 +21,9 @@ import MasterCollector from "./pages/MasterCollector";
 import MasterScdf from "./pages/MasterScdf";
 import Database from "./pages/Database";
 import Pengguna from "./pages/Pengguna";
-import Login, { LayarApiLama, LayarGalat } from "./pages/Login";
+import Pengaturan from "./pages/Pengaturan";
+import { PreferensiProvider } from "./Preferensi";
+import Login, { LayarApiLama } from "./pages/Login";
 import { VERSI_UI } from "./versi";
 import { ambilJson, kirimJson, pesanGalat, kelasInput, kelasLabel, kelasTombol, kelasTombolKecil, simpanToken, KUNCI_CACHE_PREVIEW_KARTU } from "./bersama";
 import { useBahasa } from "./i18n";
@@ -38,6 +40,7 @@ const GRUP = [
   { id: "master", label: "Master Data", ikon: "🗂️" },
   { id: "input", label: "Input Data", ikon: "📥" },
   { id: "sistem", label: "Administrasi", ikon: "⚙️", hanyaAdmin: true },
+  { id: "pengaturan", label: "Pengaturan", ikon: "⚙" },
 ] as const;
 
 const TAB = [
@@ -62,6 +65,7 @@ const TAB = [
   { id: "unggah", label: "Unggah Data", ikon: "↑", grup: "input" },
   { id: "database", label: "Database", ikon: "▣", grup: "sistem", hanyaAdmin: true },
   { id: "pengguna", label: "Pengguna", ikon: "●", grup: "sistem", hanyaAdmin: true },
+  { id: "pengaturan", label: "Pengaturan", ikon: "⚙", grup: "pengaturan" },
 ] as const;
 
 type TabId = (typeof TAB)[number]["id"];
@@ -125,8 +129,14 @@ function ModalGantiSandi({ tutup }: { tutup: () => void }) {
 export default function App() {
   const { lang, setLang, t } = useBahasa();
   const qc = useQueryClient();
+  // Sesi dan login wajib berlaku sama di development maupun produksi.
   const [tab, setTab] = useState<TabId>("ringkasan");
   const [bukaSandi, setBukaSandi] = useState(false);
+  const [grupKeluar, setGrupKeluar] = useState<Record<string, boolean>>({});
+  const [posisiPenanda, setPosisiPenanda] = useState<number | null>(null);
+  const menuNavRef = useRef<HTMLElement | null>(null);
+  const menuItemRef = useRef(new Map<TabId, HTMLButtonElement>());
+  const timerGrupRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   /* Grup menu yang sedang terbuka. Bawaannya SEMUA terbuka supaya tidak ada
      menu yang "hilang" pada pemakaian pertama; pilihan pengguna diingat. */
   const [grupTerbuka, setGrupTerbuka] = useState<Record<string, boolean>>(() => {
@@ -149,22 +159,47 @@ export default function App() {
     if (g) setGrupTerbuka((st) => (st[g] === false ? { ...st, [g]: true } : st));
   }, [tab]);
 
-  /* ---- cara login yang berlaku di proses API ini ----
-     Dipakai untuk membedakan "belum login" (tampilkan form) dari
-     "login dimatikan / API bermasalah" (tampilkan penjelasan). */
-  /* ---- versi API yang menjawab (publik, tanpa login) ---- */
+  const ubahGrup = (id: string, buka: boolean) => {
+    const timerLama = timerGrupRef.current.get(id);
+    if (timerLama) clearTimeout(timerLama);
+    timerGrupRef.current.delete(id);
+    if (buka) {
+      setGrupTerbuka((st) => ({ ...st, [id]: true }));
+      setGrupKeluar((st) => ({ ...st, [id]: false }));
+      return;
+    }
+    setGrupTerbuka((st) => ({ ...st, [id]: false }));
+    setGrupKeluar((st) => ({ ...st, [id]: true }));
+    const timer = setTimeout(() => {
+      setGrupKeluar((st) => ({ ...st, [id]: false }));
+      timerGrupRef.current.delete(id);
+    }, 190);
+    timerGrupRef.current.set(id, timer);
+  };
+
+  useEffect(() => () => {
+    for (const timer of timerGrupRef.current.values()) clearTimeout(timer);
+    timerGrupRef.current.clear();
+  }, []);
+
+  useLayoutEffect(() => {
+    const item = menuItemRef.current.get(tab);
+    const nav = menuNavRef.current;
+    const grupAktif = TAB.find((tb) => tb.id === tab)?.grup;
+    if (!item || !nav || (grupAktif && grupTerbuka[grupAktif] === false)) {
+      setPosisiPenanda(null);
+      return;
+    }
+    setPosisiPenanda(item.getBoundingClientRect().top - nav.getBoundingClientRect().top);
+  }, [tab, grupTerbuka, grupKeluar]);
+
+  /* ---- cara login yang berlaku di proses API ini ---- */
+  /* ---- versi API yang menjawab ---- */
   const health = useQuery({
     queryKey: ["health"],
     queryFn: () => ambilJson("/api/health"),
     retry: false,
     staleTime: 60_000,
-  });
-
-  const caraLogin = useQuery({
-    queryKey: ["cara-login"],
-    queryFn: () => ambilJson("/api/auth/mode"),
-    retry: false,
-    staleTime: 5 * 60_000,
   });
 
   /* ---- sesi login ---- */
@@ -174,7 +209,8 @@ export default function App() {
     retry: false,
     staleTime: 5 * 60_000,
   });
-  const usernameCache = saya.data ? String(saya.data.username ?? "anonim") : null;
+  const dataSesi = saya.data;
+  const usernameCache = dataSesi ? String(dataSesi.username ?? "anonim") : null;
   const [previewUser, setPreviewUser] = useState<string | null>(null);
   useEffect(() => {
     if (!usernameCache) {
@@ -229,16 +265,15 @@ export default function App() {
       if (timer) clearTimeout(timer);
     };
   }, [usernameCache, qc]);
-  const admin = saya.data?.peran === "admin";
-  const modeLokal = saya.data?.mode === "lokal";
-  /* Login sedang DIMATIKAN (AUTH_DISABLED=true) — dipakai sementara saat
-     pemecahan masalah. Penanda di layar supaya tidak lupa dinyalakan lagi. */
-  const tanpaLogin = saya.data?.mode === "nonaktif";
+  const admin = dataSesi?.peran === "admin";
+  const modeLokal = dataSesi?.mode === "lokal";
 
   // nama pengisi otomatis mengikuti akun login
   useEffect(() => {
-    if (saya.data?.nama) localStorage.setItem("op-margin.pengisi", saya.data.nama);
-  }, [saya.data?.nama]);
+    if (!dataSesi?.nama) return;
+    try { localStorage.setItem("op-margin.pengisi", dataSesi.nama); }
+    catch { /* sesi tetap valid meski penyimpanan browser dibatasi */ }
+  }, [dataSesi?.nama]);
 
   const keluar = useMutation({
     mutationFn: () => kirimJson("/api/auth/logout", {}),
@@ -252,7 +287,7 @@ export default function App() {
     queryKey: ["alarm"],
     queryFn: () => ambilJson("/api/alarm"),
     refetchInterval: 60_000,
-    enabled: !!saya.data,
+    enabled: !!dataSesi,
   });
   const jumlahAlarm = alarm.data?.alarm.length ?? 0;
 
@@ -276,13 +311,9 @@ export default function App() {
     if (versiApi === undefined && /cloudflare access/i.test(detail)) {
       return <LayarApiLama versiUi={VERSI_UI} detail={detail} />;
     }
-    // Login dimatikan di API (mode pengembangan) -> penjelasan, bukan form.
-    if (caraLogin.data?.cara === "tanpa-login") {
-      return <LayarGalat detail={detail} ulangi={() => qc.invalidateQueries()} />;
-    }
     return <Login onSukses={() => qc.invalidateQueries({ queryKey: ["saya"] })} />;
   }
-  if (saya.data && previewUser !== usernameCache) {
+  if (dataSesi && previewUser !== usernameCache) {
     return (
       <div className="galaxy min-h-screen flex items-center justify-center text-[#64676C]">
         <p className="text-sm animate-pulse tracking-wide">Menyiapkan preview kartu…</p>
@@ -293,6 +324,7 @@ export default function App() {
   const tabTampil = TAB.filter((tb: any) => !tb.hanyaAdmin || admin);
 
   return (
+    <PreferensiProvider admin={admin}>
     <div className="galaxy min-h-screen flex text-[#1D2434]">
       {/* ===== Menu samping kiri (atas ke bawah) ===== */}
       <aside className="w-60 shrink-0 sticky top-0 h-screen overflow-y-auto
@@ -326,7 +358,9 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 pt-1 pb-3 flex flex-col gap-0.5" aria-label={t("Menu utama")}>
+        <nav ref={menuNavRef} className="relative flex-1 px-3 pt-1 pb-3 flex flex-col gap-0.5" aria-label={t("Menu utama")}>
+          <span aria-hidden="true" className="penanda-menu-aktif"
+                style={{ transform: `translateY(${posisiPenanda ?? 0}px)`, opacity: posisiPenanda === null ? 0 : 1 }} />
           {GRUP.filter((g: any) => !g.hanyaAdmin || admin).map((g: any) => {
             const anak = tabTampil.filter((tb: any) => tb.grup === g.id);
             if (!anak.length) return null;
@@ -336,13 +370,13 @@ export default function App() {
               <div key={g.id} className="mt-1 first:mt-0">
                 <button
                   type="button"
-                  className={`w-full flex items-center gap-2 rounded-sm px-2.5 py-1.5 text-left
+                  className={`w-full h-8 flex items-center gap-2 rounded-sm px-2.5 text-left
                               transition-colors ${
                     adaAktif
                       ? "text-[#1D2434]"
                       : "text-[#64676C] hover:text-[#1D2434]"
                   } hover:bg-[#F8F8F8]`}
-                  onClick={() => setGrupTerbuka((st) => ({ ...st, [g.id]: !buka }))}
+                  onClick={() => ubahGrup(g.id, !buka)}
                   aria-expanded={buka}
                   aria-controls={`menu-grup-${g.id}`}
                   title={buka ? t("Tutup grup") : t("Buka grup")}
@@ -356,18 +390,24 @@ export default function App() {
                     ▶
                   </span>
                 </button>
-                {buka && (
-                  <div id={`menu-grup-${g.id}`} className="mt-0.5 flex flex-col gap-0.5">
+                {(buka || grupKeluar[g.id]) && (
+                  <div id={`menu-grup-${g.id}`} aria-hidden={!buka}
+                       className={`mt-0.5 flex flex-col gap-0.5 ${buka ? "menu-grup-buka" : "menu-grup-tutup"}`}>
                     {anak.map((tb: any) => (
                       <button
                         key={tb.id}
+                        ref={(el) => {
+                          if (el) menuItemRef.current.set(tb.id, el);
+                          else menuItemRef.current.delete(tb.id);
+                        }}
                         type="button"
+                        tabIndex={buka ? 0 : -1}
                         aria-current={tab === tb.id ? "page" : undefined}
-                        className={`w-full flex items-center justify-between rounded-sm pl-6 pr-2.5 py-1.5
-                                    text-sm text-left border-l-2 transition-colors ${
+                        className={`w-full h-8 flex items-center justify-between rounded-sm pl-6 pr-2.5
+                                    text-sm text-left border-l-2 border-l-transparent transition-colors ${
                           tab === tb.id
-                            ? "bg-[#F8F8F8] border-l-[#FF1313] text-[#1D2434] font-semibold"
-                            : "border-l-transparent text-[#64676C] hover:bg-[#F8F8F8] hover:text-[#1D2434]"
+                            ? "bg-[#F8F8F8] text-[#1D2434] font-semibold"
+                            : "text-[#64676C] hover:bg-[#F8F8F8] hover:text-[#1D2434]"
                         }`}
                         onClick={() => setTab(tb.id)}
                       >
@@ -409,19 +449,6 @@ export default function App() {
       {/* ===== Isi halaman ===== */}
       <main className="flex-1 min-w-0 px-8 py-7">
         <div className="mx-auto max-w-[1200px]">
-          {tanpaLogin && (
-            <div className="mb-5 rounded-sm border border-[#FDE68A] bg-[#FFFBEB]
-                            border-l-2 border-l-[#FF1313] px-4 py-2.5">
-              <p className="text-sm font-semibold text-[#B45309]">
-                MODE TANPA LOGIN (SEMENTARA)
-              </p>
-              <p className="mt-0.5 text-xs leading-snug text-[#64676C]">
-                Login dimatikan lewat <code>AUTH_DISABLED=true</code>. Semua
-                orang bisa membuka aplikasi ini tanpa sandi. Nyalakan kembali
-                login sebelum dipakai bersama atau dipasang di internet.
-              </p>
-            </div>
-          )}
           {/* ===== kepala halaman ===== */}
           <header className="mb-6 border-b border-[#E4E5E8] pb-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -434,32 +461,33 @@ export default function App() {
                 </h1>
               </div>
               <div className="ml-auto flex min-w-0 items-center gap-3" aria-label="Pengguna yang sedang login">
-                {saya.data?.foto_profil ? (
+                {dataSesi?.foto_profil ? (
                   <img
-                    src={saya.data.foto_profil}
-                    alt={`Foto profil ${saya.data?.nama ?? saya.data?.username ?? "pengguna"}`}
-                    className="h-11 w-11 shrink-0 rounded-full border border-white object-cover ring-2 ring-[#FF1313]/30"
+                    src={dataSesi.foto_profil}
+                    alt={`Foto profil ${dataSesi?.nama ?? dataSesi?.username ?? "pengguna"}`}
+                    className="h-16 w-16 shrink-0 rounded-full border border-white object-cover ring-2 ring-[#FF1313]/30"
                   />
                 ) : (
                   <div
-                    aria-label={`Avatar ${saya.data?.nama ?? saya.data?.username ?? "pengguna"}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white bg-[#1D2434] text-sm font-bold text-white ring-2 ring-[#FF1313]/30">
-                    {inisialNama(saya.data?.nama, saya.data?.username)}
+                    aria-label={`Avatar ${dataSesi?.nama ?? dataSesi?.username ?? "pengguna"}`}
+                    className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-white bg-[#1D2434] text-lg font-bold text-white ring-2 ring-[#FF1313]/30">
+                    {inisialNama(dataSesi?.nama, dataSesi?.username)}
                   </div>
                 )}
                 <div className="min-w-0 text-right">
                   <p className="max-w-[190px] truncate text-sm font-semibold text-[#1D2434]">
-                    {saya.data?.nama ?? "Memuat pengguna…"}
+                    {dataSesi?.nama ?? "Memuat pengguna…"}
                   </p>
                   <p className="max-w-[190px] truncate text-[11px] text-[#64676C]">
-                    {saya.data?.username}{saya.data?.peran ? ` · ${saya.data.peran}` : ""}
+                    {dataSesi?.username}{dataSesi?.peran ? ` · ${dataSesi.peran}` : ""}
                   </p>
                 </div>
               </div>
             </div>
           </header>
 
-          <KonteksPenggunaGrafik.Provider value={{ pengguna: saya.data?.username ?? "anonim" }}>
+          <KonteksPenggunaGrafik.Provider value={{ pengguna: dataSesi?.username ?? "anonim" }}>
+            <div key={tab} className="halaman-masuk">
             {tab === "ringkasan" && <Ringkasan ke={(x) => setTab(x as TabId)} />}
             {tab === "analisis" && <Analisis />}
             {tab === "stok" && <Stok />}
@@ -483,14 +511,17 @@ export default function App() {
             {tab === "gradeharga" && <GradeHarga />}
             {tab === "unggah" && <UnggahData />}
             {tab === "intakedata" && <IntakeData />}
-            {tab === "input" && <InputHarian pengisi={saya.data?.nama ?? "?"} />}
+            {tab === "input" && <InputHarian pengisi={dataSesi?.nama ?? "?"} />}
             {tab === "database" && admin && <Database />}
-            {tab === "pengguna" && admin && <Pengguna saya={saya.data?.username} />}
+            {tab === "pengguna" && admin && <Pengguna saya={dataSesi?.username} />}
+            {tab === "pengaturan" && <Pengaturan />}
+            </div>
           </KonteksPenggunaGrafik.Provider>
         </div>
       </main>
 
       {bukaSandi && <ModalGantiSandi tutup={() => setBukaSandi(false)} />}
     </div>
+    </PreferensiProvider>
   );
 }

@@ -1,14 +1,10 @@
+import { fmtFieldBerat } from "../satuan";
 import { Fragment, ReactNode, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line,
-  LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
-} from "recharts";
-import { Kartu, KartuMuatSaatDiminta, KepalaPanel, NAMA_BULAN, Panel5W1H,
-  PilihRentangBulan, TombolRefreshKartu, ambilJson, fmtAngka, fmtTanggal,
-  kelasTombolAnalisa, kelasTombolKecil, pesanGalat, urlApi, useQueryKartu } from "../bersama";
+  Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, } from "recharts";
+import { Kartu, KartuMuatSaatDiminta, KepalaPanel, NAMA_BULAN, Panel5W1H, PilihRentangBulan, TombolRefreshKartu, ambilJson, fmtTanggal, awalTahunBerjalan, bulanBerjalan, kelasTombolAnalisa, kelasTombolKecil, pesanGalat, urlApi, useQueryKartu, KerangkaMuatKartu, KerangkaMuatTabel, PengukurAmbang, useCountUp, fmtHarga, fmtUang, fmtJumlah, fmtPersen } from "../bersama";
 import { useBahasa } from "../i18n";
-
 import { AlatGrafik } from "../GrafikTools";
 
 /* Palet korporat (navy / merah / abu) untuk seri grafik. */
@@ -39,7 +35,7 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
               Telusur asal angka — {NAMA_BULAN[bulan]} {tahun}
             </h3>
             <p className="text-sm text-[#64676C]">
-              OP Margin bulan = <b>{fmtAngka(bln.data?.op_margin)}</b> US¢/kg.{" "}
+              OP Margin bulan = <b>{fmtHarga(bln.data?.op_margin)}</b> US¢/kg.{" "}
               {bln.data?.rumus}
             </p>
           </div>
@@ -66,12 +62,12 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
                       tanggal === h.tanggal ? "bg-[#FFE4E4]" : ""}`}
                     onClick={() => setTanggal(h.tanggal)}>
                   <td className="py-1 text-[#FF1313] underline">{fmtTanggal(h.tanggal)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.qty_kg, 0)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.amount_rp, 0)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.harga_rp_per_kg, 2)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.kurs, 0)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.sicom, 2)}</td>
-                  <td className="text-right font-mono">{fmtAngka(h.margin)}</td>
+                  <td className="text-right font-mono">{fmtFieldBerat(h.qty_kg, "qty_kg")}</td>
+                  <td className="text-right font-mono">{fmtUang(h.amount_rp)}</td>
+                  <td className="text-right font-mono">{fmtFieldBerat(h.harga_rp_per_kg, "harga_rp_per_kg")}</td>
+                  <td className="text-right font-mono">{fmtJumlah(h.kurs)}</td>
+                  <td className="text-right font-mono">{fmtHarga(h.sicom)}</td>
+                  <td className="text-right font-mono">{fmtHarga(h.margin)}</td>
                 </tr>
               ))}
             </tbody>
@@ -87,7 +83,7 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
               <div key={i} className="mb-2 rounded-sm border border-[#E4E5E8] p-2 text-xs">
                 <b>Pembelian</b>: {p.item_code}
                 {p.kode_vendor ? ` / ${p.kode_vendor}` : ""}{p.ticket_no ? ` / ${p.ticket_no}` : ""} —{" "}
-                qty {fmtAngka(p.qty_kering_kg, 0)} kg, Amount Rp {fmtAngka(p.amount_rp, 0)}
+                qty {fmtFieldBerat(p.qty_kering_kg, "qty_kering_kg")} kg, Amount Rp {fmtUang(p.amount_rp)}
                 <div className="text-[#64676C]">
                   Asal: unggahan #{p.unggahan?.id} · {p.unggahan?.nama_file} · oleh{" "}
                   {p.unggahan?.pengunggah} · {p.unggahan?.waktu?.replace("T", " ")} UTC
@@ -96,7 +92,7 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
             ))}
             {hr.data?.sicom && (
               <div className="mb-2 rounded-sm border border-[#E4E5E8] p-2 text-xs">
-                <b>SICOM</b>: {fmtAngka(hr.data.sicom.usc_per_kg, 2)} US¢/kg ·{" "}
+                <b>SICOM</b>: {fmtFieldBerat(hr.data.sicom.usc_per_kg, "usc_per_kg")} US¢/kg ·{" "}
                 {hr.data.sicom.sumber ?? "-"}
                 {hr.data.sicom.unggahan &&
                   ` · unggahan #${hr.data.sicom.unggahan.id} oleh ${hr.data.sicom.unggahan.pengunggah}`}
@@ -116,9 +112,9 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
                     <tr key={i} className="border-b border-[#EDEFF2]">
                       <td className="py-1">{t.ticket_no} ({t.line_seq})</td>
                       <td>{t.kode_vendor}</td><td>{t.item_code}</td>
-                      <td className="text-right font-mono">{fmtAngka(t.wet_kg, 0)}</td>
-                      <td className="text-right font-mono">{fmtAngka(t.drc_pct, 1)}</td>
-                      <td className="text-right font-mono">{fmtAngka(t.dry_kg, 0)}</td>
+                      <td className="text-right font-mono">{fmtFieldBerat(t.wet_kg, "wet_kg")}</td>
+                      <td className="text-right font-mono">{fmtPersen(t.drc_pct)}</td>
+                      <td className="text-right font-mono">{fmtFieldBerat(t.dry_kg, "dry_kg")}</td>
                       <td className="text-[#64676C]">
                         #{t.unggahan?.id} · {t.unggahan?.pengunggah}
                       </td>
@@ -141,9 +137,9 @@ function Telusur({ tahun, bulan, tutup }: { tahun: number; bulan: number; tutup:
 /* ---------- panel RCA 5 Why: angka dihitung server dari periode kartu ---------- */
 function PanelRCA({ url, tutup }: { url: string; tutup: () => void }) {
   const q = useQuery({ queryKey: ["rca-rm-stock-intake-pricing", url], queryFn: () => ambilJson(url) });
-  const fmt = (v: number | null | undefined, d = 2) => v == null ? "—" : fmtAngka(v, d);
+  const fmt = (v: number | null | undefined, d = 2) => v == null ? "—" : fmtJumlah(v);
   const delta = (v: number | null | undefined, d = 2) =>
-    v == null ? "—" : `${v > 0 ? "+" : ""}${fmtAngka(v, d)}`;
+    v == null ? "—" : `${v > 0 ? "+" : ""}${fmtJumlah(v)}`;
   const bagian = (judul: string, isi: ReactNode) => (
     <section className="rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3">
       <h4 className="mb-2 text-sm font-semibold text-[#FF1313]">{judul}</h4>{isi}
@@ -198,12 +194,42 @@ function PanelRCA({ url, tutup }: { url: string; tutup: () => void }) {
               {q.data.keterbatasan.map((x: string, i: number) => <li key={i}>{x}</li>)}
               <li>Untuk menguji akar sebab: tambahkan data harga pesaing/pengepul, pemakaian dan produksi bulanan, cuaca, stok terverifikasi, serta tiket per pemasok/wilayah.</li>
             </ul>)}
+            {bagian("Estimasi nilai margin dalam rupiah", <>
+              <p className="mb-2 text-xs leading-relaxed text-[#64676C]">
+                Rumus: intake kering (ton) × OP Margin (US¢/kg) × 10 = estimasi US$; lalu dikali kurs IDR/USD akhir bulan. Ini estimasi nilai margin indikatif, bukan laba bersih; belum termasuk biaya olah/logistik.
+              </p>
+              <div className="mb-3 rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3">
+                <p className="text-xs text-[#64676C]">Total periode terpilih</p>
+                <p className="mt-1 text-xl font-bold text-[#1D2434]">
+                  {q.data.estimasi_total_margin_idr == null ? "Kurs belum tersedia"
+                    : fmtUang(q.data.estimasi_total_margin_idr, 0)}
+                </p>
+                <p className="mt-1 text-[11px] text-[#64676C]">
+                  Kurs tersedia untuk {q.data.jumlah_bulan_kurs_tersedia} dari {q.data.per_bulan.length} bulan.
+                  {q.data.jumlah_bulan_kurs_tersedia < q.data.per_bulan.length
+                    ? " Bulan tanpa kurs tidak dimasukkan ke total." : ""}
+                </p>
+              </div>
+              <div className="h-72 w-full" role="img" aria-label="Grafik estimasi nilai margin per bulan dalam rupiah">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={q.data.per_bulan.filter((r: any) => r.estimasi_total_margin_idr != null)} margin={{ top: 8, right: 18, left: 18, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E4E5E8" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v: number) => fmtJumlah(v / 1_000_000, 0)}
+                      label={{ value: "Rp juta", angle: -90, position: "insideLeft", fontSize: 11 }} />
+                    <Tooltip formatter={(v: any) => [fmtUang(Number(v), 0), "Estimasi margin"]}
+                      labelFormatter={(label) => `Periode ${label}`} />
+                    <Bar dataKey="estimasi_total_margin_idr" name="Estimasi margin (Rp)" fill="#FF1313" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </>)}
             {bagian("Perhitungan bulanan (MoM)", <>
-              <p className="mb-2 text-xs text-[#64676C]">Δ MoM ditampilkan hanya untuk bulan kalender berurutan. Estimasi nilai margin = intake ton × margin US¢/kg × 10; bukan laba bersih.</p>
+              <p className="mb-2 text-xs text-[#64676C]">Δ MoM ditampilkan hanya untuk bulan kalender berurutan. Estimasi nilai margin = intake ton × margin US¢/kg × 10; konversi rupiah memakai kurs akhir bulan. Bukan laba bersih.</p>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1500px] border-collapse text-xs">
+                <table className="w-full min-w-[1850px] border-collapse text-xs">
                   <thead><tr className="border-b border-[#E4E5E8] text-left text-[#64676C]">
-                    {["Bulan", "Intake ton", "Δ Intake ton", "SICOM", "Δ SICOM", "OP Price", "Δ OP Price", "Margin", "Δ Margin", "Estimasi margin US$", "RM Stock ton", "Status stok", "Gap safety ton", "Cover hari", "Sumber intake"].map(h => <th key={h} className="px-2 py-2">{h}</th>)}
+                    {["Bulan", "Intake ton", "Δ Intake ton", "SICOM", "Δ SICOM", "OP Price", "Δ OP Price", "Margin", "Δ Margin", "Estimasi margin US$", "Kurs akhir bulan", "Estimasi margin Rp", "RM Stock ton", "Status stok", "Gap safety ton", "Cover hari", "Sumber intake"].map(h => <th key={h} className="px-2 py-2">{h}</th>)}
                   </tr></thead>
                   <tbody>{q.data.per_bulan.map((r: any) => (
                     <tr key={`${r.tahun}-${r.bulan}`} className="border-b border-[#E4E5E8] text-[#1D2434]">
@@ -212,7 +238,7 @@ function PanelRCA({ url, tutup }: { url: string; tutup: () => void }) {
                       <td className="px-2 text-right">{fmt(r.sicom, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_sicom, 3) : "—"}</td>
                       <td className="px-2 text-right">{fmt(r.op_price, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_op_price, 3) : "—"}</td>
                       <td className="px-2 text-right">{fmt(r.op_margin, 3)}</td><td className="px-2 text-right">{r.moM_tersedia ? delta(r.delta_op_margin, 3) : "—"}</td>
-                      <td className="px-2 text-right">{fmt(r.estimasi_total_margin_usd, 2)}</td><td className="px-2 text-right">{fmt(r.rm_stock_ton, 3)}</td><td className="px-2">{r.rm_stock_ton == null ? "—" : r.stok_sebagian ? "Sebagian" : "Akhir bulan"}</td>
+                      <td className="px-2 text-right">{fmt(r.estimasi_total_margin_usd, 2)}</td><td className="px-2 text-right">{r.kurs_idr_per_usd == null ? "—" : fmt(r.kurs_idr_per_usd, 2)}</td><td className="px-2 text-right">{r.estimasi_total_margin_idr == null ? "—" : fmtUang(r.estimasi_total_margin_idr, 0)}</td><td className="px-2 text-right">{fmt(r.rm_stock_ton, 3)}</td><td className="px-2">{r.rm_stock_ton == null ? "—" : r.stok_sebagian ? "Sebagian" : "Akhir bulan"}</td>
                       <td className="px-2 text-right">{fmt(r.selisih_stok_safety_ton, 3)}</td><td className="px-2 text-right">{fmt(r.days_of_cover, 2)}</td>
                       <td className="px-2">{r.sumber_intake || "—"}{r.keandalan_intake.startsWith("lebih rendah") ? " · keandalan lebih rendah" : ""}</td>
                     </tr>
@@ -241,9 +267,9 @@ function SelBerat({ ton, satuan }: { ton: number | null | undefined; satuan: Sat
   const lainnya: SatuanBerat = satuan === "kg" ? "mt" : "kg";
   return (
     <td className="whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono tabular-nums last:border-r-0">
-      <span>{fmtAngka(keBerat(ton, satuan), satuan === "kg" ? 0 : 3)}</span>
+      <span>{fmtJumlah(keBerat(ton, satuan))}</span>
       <span className="block text-[10px] font-normal text-[#9AA0A6]">
-        {fmtAngka(keBerat(ton, lainnya), lainnya === "kg" ? 0 : 3)} {lainnya === "kg" ? "kg" : "MT"}
+        {fmtJumlah(keBerat(ton, lainnya))} {lainnya === "kg" ? "kg" : "MT"}
       </span>
     </td>
   );
@@ -252,8 +278,8 @@ function SelBerat({ ton, satuan }: { ton: number | null | undefined; satuan: Sat
 /* ---------- elemen OP Margin: RM Stock-Intake vs Pricing (seperti Excel) ---------- */
 function KartuElemen() {
   const { t } = useBahasa();
-  const [dari, setDari] = useState("");
-  const [sampai, setSampai] = useState("");
+  const [dari, setDari] = useState(awalTahunBerjalan);
+  const [sampai, setSampai] = useState(bulanBerjalan);
   const [tampilkanCatatan, setTampilkanCatatan] = useState(false);
   const [panel, setPanel] = useState<null | "5w1h" | "bridge" | "doc" | "rca">(null);
   const [satuan, setSatuan] = useState<SatuanBerat>("mt");
@@ -356,7 +382,7 @@ function KartuElemen() {
                             ubah={ubahPeriode} />
         )}
         <div className="h-96">
-          <AlatGrafik id="ringkasan-01"><ResponsiveContainer>
+          <AlatGrafik id="ringkasan-01" animasiKunci={`${qs}|${satuan}`}><ResponsiveContainer>
             <ComposedChart data={dataGrafik}
                            margin={{ top: 5, right: 10, bottom: 5, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" />
@@ -372,11 +398,11 @@ function KartuElemen() {
                 const seriBerat = ["Intake", "RM Stock", "Safety Level Stock"]
                   .includes(String(nama));
                 if (!seriBerat || v === null || v === undefined)
-                  return [fmtAngka(v as number, 4), nama];
-                const utama = `${fmtAngka(v as number, satuan === "kg" ? 0 : 2)} ${labelSatuan}`;
+                  return [fmtJumlah(v as number), nama];
+                const utama = `${fmtJumlah(v as number)} ${labelSatuan}`;
                 const pasangan = satuan === "kg"
-                  ? `${fmtAngka((v as number) / 1000, 3)} MT`
-                  : `${fmtAngka((v as number) * 1000, 0)} kg`;
+                  ? `${fmtJumlah((v as number) / 1000)} MT`
+                  : `${fmtJumlah((v as number) * 1000)} kg`;
                 return [`${utama} (${pasangan})`, nama];
               }} />
               <Legend />
@@ -418,12 +444,12 @@ function KartuElemen() {
                   <SelBerat ton={b.rm_stock_ton} satuan={satuan} />
                   <SelBerat ton={b.intake_ton} satuan={satuan} />
                   <SelBerat ton={b.safety_ton} satuan={satuan} />
-                  <td className="whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono tabular-nums last:border-r-0">{fmtAngka(b.sicom, 4)}</td>
-                  <td className="whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono tabular-nums last:border-r-0">{fmtAngka(b.op_price, 4)}</td>
+                  <td className="whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono tabular-nums last:border-r-0">{fmtHarga(b.sicom)}</td>
+                  <td className="whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono tabular-nums last:border-r-0">{fmtHarga(b.op_price)}</td>
                   <td className={`whitespace-nowrap border-r border-[#EDEFF2] px-3 py-2 text-right font-mono font-semibold tabular-nums last:border-r-0 ${
                     b.op_margin === null ? "" : b.op_margin >= 0
                       ? "text-[#15803D]" : "text-[#DC2626]"}`}>
-                    {fmtAngka(b.op_margin, 4)}
+                    {fmtHarga(b.op_margin)}
                   </td>
                   <td className="px-3 py-2 text-[#64676C]">{b.sumber_intake ?? "-"}</td>
                 </tr>
@@ -515,8 +541,8 @@ function KartuGrafikMargin() {
   const [mode, setMode] = useState<"tren" | "banding">("tren");
   const [unit, setUnit] = useState<"usc" | "rp">("usc");
   // Periode yang ditampilkan (YYYY-MM). Kosong = semua periode.
-  const [dari, setDari] = useState("");
-  const [sampai, setSampai] = useState("");
+  const [dari, setDari] = useState(awalTahunBerjalan);
+  const [sampai, setSampai] = useState(bulanBerjalan);
   const params = new URLSearchParams();
   if (dari) params.set("dari", dari);
   if (sampai) params.set("sampai", sampai);
@@ -542,7 +568,7 @@ function KartuGrafikMargin() {
     usc === null || usc === undefined ? null
       : pakaiRp ? (kurs ? (usc * kurs) / 100 : null) : usc;
   const satuan = pakaiRp ? "Rp/kg" : "US¢/kg";
-  const fmtNilai = (n: number) => fmtAngka(n, pakaiRp ? 0 : 2);
+  const fmtNilai = (n: number) => fmtJumlah(n);
 
   const dataTren = (bulanan.data?.baris ?? []).map((b: any) => {
     const m = keSatuan(b.op_margin, b.kurs);
@@ -659,7 +685,7 @@ function KartuGrafikMargin() {
           {mode === "tren" && adaTarget.length > 0 && (
             <span className="ml-auto text-xs text-[#64676C]">
               <b className="text-[#0369A1]">{capai}</b> {t("dari")} {adaTarget.length}{" "}
-              {t("bulan mencapai target")} ({fmtAngka((capai / adaTarget.length) * 100, 0)}%)
+              {t("bulan mencapai target")} ({fmtPersen((capai / adaTarget.length) * 100)}%)
               {tipis > 0 && <span className="text-[#A16207]"> · {tipis} {t("tipis")}</span>}
             </span>
           )}
@@ -668,7 +694,7 @@ function KartuGrafikMargin() {
         {mode === "tren" ? (
           <>
             <div className="h-80">
-              <AlatGrafik id="ringkasan-02"><ResponsiveContainer>
+              <AlatGrafik id="ringkasan-02" animasiKunci={`${qs}|${unit}|${mode}`}><ResponsiveContainer>
                 <ComposedChart data={dataTren}
                                margin={{ top: 22, right: 10, bottom: 5, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EDEFF2" />
@@ -692,7 +718,7 @@ function KartuGrafikMargin() {
                         <span className={st.teks}>{st.ikon} {t(p.status)}</span>
                         {p.kurs && (
                           <div className="text-[#64676C] mt-0.5">
-                            {t("Kurs")}: {fmtAngka(p.kurs, 0)} Rp/USD
+                            {t("Kurs")}: {fmtJumlah(p.kurs)} Rp/USD
                           </div>
                         )}
                       </div>
@@ -741,7 +767,7 @@ function KartuGrafikMargin() {
                 {t("Selisih terhadap target (ke atas = di atas target, ke bawah = kurang)")}
               </div>
               <div className="h-24">
-                <AlatGrafik id="ringkasan-03"><ResponsiveContainer>
+                <AlatGrafik id="ringkasan-03" animasiKunci={`${qs}|${unit}|${mode}`}><ResponsiveContainer>
                   <BarChart data={dataTren} margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,.06)" />
                     <XAxis dataKey="label" hide />
@@ -777,7 +803,7 @@ function KartuGrafikMargin() {
                 {bulanan.data ? ` (${bulanan.data.jumlah_bulan} ${t("bulan")})` : ""}.
                 {" "}
                 <span className="text-[#0369A1]">■ ✓ {t("di atas target")}</span> ·{" "}
-                <span className="text-[#A16207]">■ ≈ {t("tipis")} (&lt; {fmtAngka(ambangTipis, pakaiRp ? 0 : 1)} {satuan} {t("di atas target")})</span> ·{" "}
+                <span className="text-[#A16207]">■ ≈ {t("tipis")} (&lt; {fmtJumlah(ambangTipis)} {satuan} {t("di atas target")})</span> ·{" "}
                 <span className="text-[#C2410C]">■ ! {t("di bawah target")}</span> ·{" "}
                 <span className="text-[#1D2434]">▬ {t("segmen target bulan itu")}</span>
               </p>
@@ -802,7 +828,7 @@ function KartuGrafikMargin() {
               ))}
             </div>
             <div className="h-80">
-              <AlatGrafik id="ringkasan-04"><ResponsiveContainer>
+              <AlatGrafik id="ringkasan-04" animasiKunci={`${qs}|${tahunDipilih.join(",")}`}><ResponsiveContainer>
                 <LineChart data={dataBanding}
                            margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EDEFF2" />
@@ -810,7 +836,7 @@ function KartuGrafikMargin() {
                   <YAxis fontSize={11} tick={{ fill: "#64676C" }}
                          label={{ value: "US¢/kg", angle: -90, position: "insideLeft",
                                   fontSize: 11, fill: "#1D2434" }} />
-                  <Tooltip formatter={(v: any) => `${fmtAngka(v as number)} US¢/kg`} />
+                  <Tooltip formatter={(v: any) => `${fmtJumlah(v as number)} US¢/kg`} />
                   <Legend />
                   {antar.data?.filter((th: any) => tahunDipilih.includes(th.tahun))
                     .map((th: any) => (
@@ -846,16 +872,16 @@ function TipBridge({ active, payload }: any) {
     <div className="rounded-sm border border-[#FF1313]/40 bg-white px-3 py-2 text-xs shadow-xl">
       <div className="font-semibold text-[#1D2434] mb-1">{d.label}</div>
       <div className={d.delta >= 0 ? "text-[#15803D]" : "text-[#BE123C]"}>
-        {d.delta >= 0 ? "+" : ""}{fmtAngka(d.delta, 2)} US¢/kg
+        {d.delta >= 0 ? "+" : ""}{fmtJumlah(d.delta)} US¢/kg
       </div>
       {d.langkah && (
         <>
           <div className="text-[#64676C] mt-0.5">
-            {fmtAngka(d.sebelum, 2)} → {fmtAngka(d.sesudah, 2)}
+            {fmtJumlah(d.sebelum)} → {fmtJumlah(d.sesudah)}
           </div>
           {typeof d.mentah === "number" && (
             <div className="text-[#64676C] mt-0.5">
-              {t("perubahan")}: {d.mentah >= 0 ? "+" : ""}{fmtAngka(d.mentah, 2)}
+              {t("perubahan")}: {d.mentah >= 0 ? "+" : ""}{fmtJumlah(d.mentah)}
             </div>
           )}
         </>
@@ -923,7 +949,7 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
           {t("SICOM = harga acuan pasar (di luar kendali), OP Price = harga beli kita (keputusan). SICOM turun menekan margin; OP Price turun justru menolong.")}
         </p>
 
-        {q.isLoading && <p className="mt-4 text-sm text-[#64676C]">{t("Memuat…")}</p>}
+        {q.isLoading && <KerangkaMuatKartu className="mt-4" />}
         {q.error && (
           <p className="mt-4 rounded-sm bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-sm text-[#B91C1C]">
             {pesanGalat(q.error)}
@@ -934,10 +960,10 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
           <>
             <div className="mt-3 grid gap-2 sm:grid-cols-3">
               {[
-                [t("OP Margin awal"), fmtAngka(d.awal, 2), "text-[#1D2434]"],
-                [t("Perubahan margin"), `${d.delta_margin >= 0 ? "+" : ""}${fmtAngka(d.delta_margin, 2)}`,
+                [t("OP Margin awal"), fmtJumlah(d.awal), "text-[#1D2434]"],
+                [t("Perubahan margin"), `${d.delta_margin >= 0 ? "+" : ""}${fmtHarga(d.delta_margin)}`,
                  d.delta_margin >= 0 ? "text-[#15803D]" : "text-[#BE123C]"],
-                [t("OP Margin akhir"), fmtAngka(d.akhir, 2), "text-[#1D2434]"],
+                [t("OP Margin akhir"), fmtJumlah(d.akhir), "text-[#1D2434]"],
               ].map(([l, v, k]) => (
                 <div key={l as string} className="rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3">
                   <div className="text-[11px] text-[#64676C]">{l}</div>
@@ -947,7 +973,7 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
             </div>
 
             <div className="h-72 mt-3">
-              <AlatGrafik id="ringkasan-05"><ResponsiveContainer width="100%" height="100%">
+              <AlatGrafik id="ringkasan-05" animasiKunci={url}><ResponsiveContainer width="100%" height="100%">
                 <BarChart data={titik} margin={{ top: 10, right: 10, bottom: 5, left: -10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EDEFF2" />
                   <XAxis dataKey="label" tick={{ fill: "#64676C", fontSize: 10 }}
@@ -966,7 +992,7 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
                       const d = p?.payload;
                       if (!d) return null;
                       const naik = (d.delta ?? 0) >= 0;
-                      const teks = `${naik ? "+" : "−"}${fmtAngka(Math.abs(d.delta ?? 0), 2)}`;
+                      const teks = `${naik ? "+" : "−"}${fmtJumlah(Math.abs(d.delta ?? 0))}`;
                       const y = naik ? p.y - 6 : p.y + p.height + 12;
                       return (
                         <text x={p.x + p.width / 2} y={y} textAnchor="middle"
@@ -1020,7 +1046,7 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
                       </span>
                       <span className={`font-mono font-bold ${negatif
                         ? "text-[#B91C1C]" : "text-[#15803D]"}`}>
-                        {l.nilai >= 0 ? "+" : "−"}{fmtAngka(Math.abs(l.nilai), 2)}
+                        {l.nilai >= 0 ? "+" : "−"}{fmtJumlah(Math.abs(l.nilai))}
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-[#1D2434]">
@@ -1046,16 +1072,16 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
                       </span>
                     </span>
                     <span className={`font-mono ${l.nilai >= 0 ? "text-[#15803D]" : "text-[#BE123C]"}`}>
-                      {l.nilai >= 0 ? "+" : ""}{fmtAngka(l.nilai, 2)}
+                      {l.nilai >= 0 ? "+" : ""}{fmtJumlah(l.nilai)}
                     </span>
                   </div>
                 ))}
                 {d.passthrough && (
                   <p className="mt-2 text-[#64676C] leading-relaxed">
                     {t("OP Price hanya mengikuti")}{" "}
-                    <b className="text-[#1D2434]">{fmtAngka(Math.abs(d.passthrough.rasio) * 100, 1)}%</b>{" "}
+                    <b className="text-[#1D2434]">{fmtPersen(Math.abs(d.passthrough.rasio) * 100)}%</b>{" "}
                     {t("dari perubahan SICOM; sisa")}{" "}
-                    <b className="text-[#1D2434]">{fmtAngka(Math.abs(d.passthrough.porsi_ditanggung_margin) * 100, 1)}%</b>{" "}
+                    <b className="text-[#1D2434]">{fmtPersen(Math.abs(d.passthrough.porsi_ditanggung_margin) * 100)}%</b>{" "}
                     {t("ditanggung margin.")}
                   </p>
                 )}
@@ -1074,19 +1100,19 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
                           <span className={`font-mono ${(d.rincian_op_price as any)[k] >= 0
                             ? "text-[#15803D]" : "text-[#BE123C]"}`}>
                             {(d.rincian_op_price as any)[k] >= 0 ? "+" : ""}
-                            {fmtAngka((d.rincian_op_price as any)[k], 2)}
+                            {fmtHarga((d.rincian_op_price as any)[k])}
                           </span>
                         </div>
                       ))}
                     <div className="flex justify-between border-t border-[#E4E5E8] mt-1 pt-1">
                       <span className="text-[#1D2434]">{t("Total = −Δ OP Price")}</span>
                       <span className="font-mono text-[#1D2434]">
-                        {fmtAngka(d.rincian_op_price.total, 2)}
+                        {fmtHarga(d.rincian_op_price.total)}
                       </span>
                     </div>
                     <p className="mt-1 text-[#64676C]">
-                      {t("Kurs efektif")}: {fmtAngka(d.rincian_op_price.kurs_a, 0)} →{" "}
-                      {fmtAngka(d.rincian_op_price.kurs_b, 0)} Rp/USD
+                      {t("Kurs efektif")}: {fmtHarga(d.rincian_op_price.kurs_a)} →{" "}
+                      {fmtHarga(d.rincian_op_price.kurs_b)} Rp/USD
                     </p>
                   </>
                 ) : (
@@ -1118,17 +1144,17 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
                         <td className="pt-1.5 pr-2 text-[#1D2434]">{b.bulan}</td>
                         <td className={`text-right px-1 font-mono ${
                           b.kontribusi_sicom >= 0 ? "text-[#15803D]" : "text-[#BE123C]"}`}>
-                          {b.delta_sicom >= 0 ? "+" : ""}{fmtAngka(b.delta_sicom, 2)}
+                          {b.delta_sicom >= 0 ? "+" : ""}{fmtHarga(b.delta_sicom)}
                         </td>
                         <td className="text-right px-1 font-mono text-[#1D2434]">
-                          {b.delta_op_price >= 0 ? "+" : ""}{fmtAngka(b.delta_op_price, 2)}
+                          {b.delta_op_price >= 0 ? "+" : ""}{fmtHarga(b.delta_op_price)}
                         </td>
                         <td className={`text-right px-1 font-mono font-semibold ${
                           b.delta_margin >= 0 ? "text-[#15803D]" : "text-[#BE123C]"}`}>
-                          {b.delta_margin >= 0 ? "+" : ""}{fmtAngka(b.delta_margin, 2)}
+                          {b.delta_margin >= 0 ? "+" : ""}{fmtHarga(b.delta_margin)}
                         </td>
                         <td className="text-right px-1 font-mono text-[#64676C]">
-                          {b.passthrough === null ? "–" : `${fmtAngka(b.passthrough * 100, 0)}%`}
+                          {b.passthrough === null ? "–" : `${fmtPersen(b.passthrough * 100)}%`}
                         </td>
                         <td className="pl-2">
                           <span className={`rounded px-1.5 py-0.5 text-[10px] ${
@@ -1152,7 +1178,7 @@ function PanelMarginBridge({ url, tutup, awal, akhir, ubah }: {
 
             <p className="mt-2 text-xs text-[#64676C]">
               {t("Selisih penutupan (awal + komponen − akhir):")}{" "}
-              <span className="font-mono">{fmtAngka(d.penutupan_selisih, 8)}</span>{" "}
+              <span className="font-mono">{fmtJumlah(d.penutupan_selisih)}</span>{" "}
               {t("— bridge tertutup persis.")}
             </p>
             {d.catatan.map((c: string, i: number) => (
@@ -1211,7 +1237,7 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
           {t("Pemakaian tidak ada di data, jadi dihitung dari neraca stok. DoC lebih adil daripada tonase karena menyesuaikan pemakaian.")}
         </p>
 
-        {q.isLoading && <p className="mt-4 text-sm text-[#64676C]">{t("Memuat…")}</p>}
+        {q.isLoading && <KerangkaMuatKartu className="mt-4" />}
         {q.error && (
           <p className="mt-4 rounded-sm bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-sm text-[#B91C1C]">
             {pesanGalat(q.error)}
@@ -1223,31 +1249,31 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
             <div className="mt-3 flex flex-wrap items-end gap-6">
               <div>
                 <div className="text-4xl font-bold font-mono text-[#FF1313]">
-                  {fmtAngka(kini.doc_hari, 1)}{" "}
+                  {fmtJumlah(kini.doc_hari)}{" "}
                   <span className="text-base text-[#64676C]">{t("hari")}</span>
                 </div>
                 <div className="text-xs text-[#64676C] mt-1">
-                  {kini.bulan} · {t("stok akhir")} {fmtAngka(kini.stok_akhir_ton, 0)} ton ·{" "}
-                  {t("pemakaian")} {fmtAngka(kini.pemakaian_harian_ton, 0)} ton/{t("hari")}
+                  {kini.bulan} · {t("stok akhir")} {fmtFieldBerat(kini.stok_akhir_ton, "stok_akhir_ton")} ton ·{" "}
+                  {t("pemakaian")} {fmtFieldBerat(kini.pemakaian_harian_ton, "pemakaian_harian_ton")} ton/{t("hari")}
                 </div>
               </div>
               <span className={`rounded-sm border px-3 py-1 text-xs font-medium ${warnaStatus(kini.status)}`}>
-                {t(kini.status)} · {t("safety")} {fmtAngka(kini.safety_hari, 1)} {t("hari")}
+                {t(kini.status)} · {t("safety")} {fmtJumlah(kini.safety_hari)} {t("hari")}
               </span>
               <div className="text-xs text-[#64676C]">
                 <div>
                   {t("Rerata pemakaian:")}{" "}
-                  <b className="text-[#1D2434] font-mono">{fmtAngka(d.rerata_pemakaian_bulan_ton, 0)}</b>{" "}
-                  ton/{t("bulan")} ({fmtAngka(d.rerata_pemakaian_harian_ton, 0)} ton/{t("hari")})
+                  <b className="text-[#1D2434] font-mono">{fmtFieldBerat(d.rerata_pemakaian_bulan_ton, "rerata_pemakaian_bulan_ton")}</b>{" "}
+                  ton/{t("bulan")} ({fmtFieldBerat(d.rerata_pemakaian_harian_ton, "rerata_pemakaian_harian_ton")} ton/{t("hari")})
                 </div>
                 <div>
                   {t("Safety dinamis (21,5 hari):")} <b className="text-[#1D2434] font-mono">
-                    {fmtAngka(d.safety_dinamis_ton, 0)}</b> ton
+                    {fmtFieldBerat(d.safety_dinamis_ton, "safety_dinamis_ton")}</b> ton
                 </div>
                 <div>
-                  {t("Terendah:")} <b className="text-[#BE123C] font-mono">{fmtAngka(d.terendah?.doc_hari, 1)}</b>{" "}
+                  {t("Terendah:")} <b className="text-[#BE123C] font-mono">{fmtJumlah(d.terendah?.doc_hari)}</b>{" "}
                   ({d.terendah?.bulan}) · {t("Tertinggi:")}{" "}
-                  <b className="text-[#15803D] font-mono">{fmtAngka(d.tertinggi?.doc_hari, 1)}</b>{" "}
+                  <b className="text-[#15803D] font-mono">{fmtJumlah(d.tertinggi?.doc_hari)}</b>{" "}
                   ({d.tertinggi?.bulan}) · {t("bulan di bawah safety:")}{" "}
                   <b className="text-[#1D2434] font-mono">{d.jumlah_bulan_di_bawah_safety}</b>/{d.jumlah_bulan}
                 </div>
@@ -1255,7 +1281,7 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
             </div>
 
             <div className="h-64 mt-4">
-              <AlatGrafik id="ringkasan-06"><ResponsiveContainer width="100%" height="100%">
+              <AlatGrafik id="ringkasan-06" animasiKunci={url}><ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={seri} margin={{ top: 10, right: 10, bottom: 5, left: -15 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EDEFF2" />
                   <XAxis dataKey="label" tick={{ fill: "#64676C", fontSize: 10 }} minTickGap={12} />
@@ -1266,7 +1292,7 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
                                            borderRadius: 8, fontSize: 12,
                                            color: "#1D2434" }}
                            formatter={(v: any, _n: any, p: any) =>
-                             [fmtAngka(v, 1), p?.dataKey === "doc" ? t("Days of cover")
+                             [fmtJumlah(v), p?.dataKey === "doc" ? t("Days of cover")
                                : t("Safety (hari)")]} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="doc" name={t("Days of cover")} isAnimationActive={false}>
@@ -1302,16 +1328,16 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
                       <td className="py-1 pr-2 text-[#1D2434]" title={b.alasan_cek.join("; ")}>
                         {b.bulan}{b.perlu_cek ? " ⚠" : ""}
                       </td>
-                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtAngka(b.stok_awal_ton, 0)}</td>
-                      <td className="text-right px-1 font-mono text-[#1D2434]">{fmtAngka(b.intake_ton, 0)}</td>
-                      <td className="text-right px-1 font-mono text-[#1D2434]">{fmtAngka(b.stok_akhir_ton, 0)}</td>
-                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtAngka(b.pemakaian_ton, 0)}</td>
-                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtAngka(b.pemakaian_harian_ton, 0)}</td>
+                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtFieldBerat(b.stok_awal_ton, "stok_awal_ton")}</td>
+                      <td className="text-right px-1 font-mono text-[#1D2434]">{fmtFieldBerat(b.intake_ton, "intake_ton")}</td>
+                      <td className="text-right px-1 font-mono text-[#1D2434]">{fmtFieldBerat(b.stok_akhir_ton, "stok_akhir_ton")}</td>
+                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtFieldBerat(b.pemakaian_ton, "pemakaian_ton")}</td>
+                      <td className="text-right px-1 font-mono text-[#64676C]">{fmtFieldBerat(b.pemakaian_harian_ton, "pemakaian_harian_ton")}</td>
                       <td className={`text-right px-1 font-mono font-semibold ${
                         b.status === "aman" ? "text-[#15803D]" : "text-[#BE123C]"}`}>
-                        {fmtAngka(b.doc_hari, 1)}
+                        {fmtJumlah(b.doc_hari)}
                       </td>
-                      <td className="text-right px-1 font-mono text-[#B45309]">{fmtAngka(b.safety_hari, 1)}</td>
+                      <td className="text-right px-1 font-mono text-[#B45309]">{fmtJumlah(b.safety_hari)}</td>
                       <td className="pl-2 text-[#64676C]">{t(b.status)}</td>
                     </tr>
                   ))}
@@ -1344,20 +1370,30 @@ function PanelDaysOfCover({ url, tutup, awal, akhir, ubah }: {
    ========================================================================== */
 
 const tandaAngka = (n: number | null | undefined, des = 2) =>
-  n === null || n === undefined ? "–" : (n > 0 ? "+" : "") + fmtAngka(n, des);
+  n === null || n === undefined ? "–" : (n > 0 ? "+" : "") + fmtJumlah(n);
 
 const potong = (s: string, n = 110) =>
   s.length > n ? `${s.slice(0, n).trimEnd()}…` : s;
 
-function BlokAngka({ label, angka, satuan, bawah, arah, nada }: {
+function BlokAngka({ label, angka, nilai, desimal = 2, satuan, bawah, arah, nada, anakTambahan }: {
   label: string;
-  angka: string;
+  angka?: string;
+  nilai?: number | null;
+  desimal?: number;
   satuan?: string;
   bawah: ReactNode;
   arah?: "naik" | "turun" | null;
   nada?: "baik" | "buruk" | "netral";
+  anakTambahan?: ReactNode;
 }) {
+  const hitung = useCountUp(nilai);
+  const angkaTampil = nilai !== undefined
+    ? hitung.nilai === null ? "–" : fmtJumlah(hitung.nilai)
+    : angka ?? "–";
   const warna = nada === "buruk" ? "text-[#FF1313]" : "text-[#1D2434]";
+  const warnaNilai = hitung.kilat
+    ? hitung.arah === "naik" ? "text-[#15803D]" : "text-[#FF1313]"
+    : warna;
   const warnaKotak = nada === "baik" ? "border-l-[#16A34A] bg-[#F0FDF4]"
     : nada === "buruk" ? "border-l-[#DC2626] bg-[#FEF2F2]" : "border-l-[#EDEFF2] bg-white";
   return (
@@ -1365,9 +1401,14 @@ function BlokAngka({ label, angka, satuan, bawah, arah, nada }: {
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64676C]">
         {label}
       </p>
-      <p className={`mt-1 flex items-baseline gap-1 font-mono text-2xl font-bold ${warna}`}>
-        {angka}
+      <p className={`mt-1 flex items-baseline gap-1 font-mono text-2xl font-bold tabular-nums ${warnaNilai}`}>
+        {angkaTampil}
         {satuan && <span className="text-xs font-normal text-[#64676C]">{satuan}</span>}
+        {hitung.kilat && hitung.arah && (
+          <span aria-hidden="true" className={`kilat-angka ${hitung.arah === "naik" ? "text-[#15803D]" : "text-[#FF1313]"}`}>
+            {hitung.arah === "naik" ? "▲" : "▼"}
+          </span>
+        )}
       </p>
       <p className={`mt-0.5 flex items-start gap-1 text-[11px] leading-snug ${
         nada === "baik" ? "text-[#15803D]" : nada === "buruk" ? "text-[#DC2626]" : "text-[#64676C]"}`}>
@@ -1379,6 +1420,7 @@ function BlokAngka({ label, angka, satuan, bawah, arah, nada }: {
         )}
         <span>{bawah}</span>
       </p>
+      {anakTambahan}
     </div>
   );
 }
@@ -1435,12 +1477,13 @@ function StripAngkaKunci({ thn, data, ke }: {
         <div className="grid min-w-[1100px] grid-cols-5 gap-0 px-5 py-1">
         <BlokAngka
           label={`${t("OP Margin")} · ${label}`}
-          angka={fmtAngka(kini.op_margin, 2)}
+          nilai={kini.op_margin}
+          desimal={2}
           satuan="US¢/kg"
           arah={statusTarget === "netral" ? null : statusTarget === "baik" ? "naik" : "turun"}
           nada={statusTarget}
           bawah={kini.target != null
-            ? `${statusTarget === "baik" ? "Kabar baik" : "Kabar buruk"}: margin ${statusTarget === "baik" ? "di atas" : "di bawah"} target ${fmtAngka(Math.abs(kini.vs_target ?? 0), 2)} US¢/kg (target ${fmtAngka(kini.target, 2)}).`
+            ? `${statusTarget === "baik" ? "Kabar baik" : "Kabar buruk"}: margin ${statusTarget === "baik" ? "di atas" : "di bawah"} target ${fmtJumlah(Math.abs(kini.vs_target ?? 0))} US¢/kg (target ${fmtJumlah(kini.target)}).`
             : "Belum ada target; status kinerja belum dapat dinilai."}
         />
         <BlokAngka
@@ -1450,40 +1493,48 @@ function StripAngkaKunci({ thn, data, ke }: {
           arah={statusMargin === "netral" ? null : statusMargin === "baik" ? "naik" : "turun"}
           nada={statusMargin}
           bawah={selisih === null ? "Belum ada bulan berdata sebelumnya sebagai pembanding."
-            : selisih > 0 ? `Kabar baik: margin naik ${fmtAngka(selisih, 2)} US¢/kg vs bulan berdata sebelumnya.`
-            : selisih < 0 ? `Kabar buruk: margin turun ${fmtAngka(Math.abs(selisih), 2)} US¢/kg vs bulan berdata sebelumnya.`
+            : selisih > 0 ? `Kabar baik: margin naik ${fmtJumlah(selisih)} US¢/kg vs bulan berdata sebelumnya.`
+            : selisih < 0 ? `Kabar buruk: margin turun ${fmtJumlah(Math.abs(selisih))} US¢/kg vs bulan berdata sebelumnya.`
             : "Margin stabil dibanding bulan berdata sebelumnya."}
         />
         <BlokAngka
           label={`${t("SICOM")} · ${label}`}
-          angka={fmtAngka(kini.sicom, 2)}
+          nilai={kini.sicom}
+          desimal={2}
           satuan="US¢/kg"
           arah={statusSicom === "netral" ? null : statusSicom === "baik" ? "naik" : "turun"}
           nada={statusSicom}
           bawah={dSicom === null ? "Belum ada perubahan historis untuk dibandingkan."
-            : dSicom > 0 ? `Kabar baik: SICOM naik ${fmtAngka(dSicom, 2)}; mendukung margin bila OP Price tidak naik sebanding.`
-            : dSicom < 0 ? `Kabar buruk: SICOM turun ${fmtAngka(Math.abs(dSicom), 2)}; menekan margin bila OP Price tidak turun mengimbangi.`
+            : dSicom > 0 ? `Kabar baik: SICOM naik ${fmtHarga(dSicom)}; mendukung margin bila OP Price tidak naik sebanding.`
+            : dSicom < 0 ? `Kabar buruk: SICOM turun ${fmtHarga(Math.abs(dSicom))}; menekan margin bila OP Price tidak turun mengimbangi.`
             : "SICOM stabil dibanding bulan berdata sebelumnya."}
         />
         <BlokAngka
           label={`Days of Cover · ${docKini?.bulan ?? "–"}`}
-          angka={docKini?.doc_hari != null ? fmtAngka(docKini.doc_hari, 1) : "–"}
+          nilai={docKini?.doc_hari ?? null}
+          desimal={1}
           satuan={t("hari")}
           arah={statusDoc === "netral" ? null : statusDoc === "baik" ? "naik" : "turun"}
           nada={statusDoc}
           bawah={docKini?.safety_hari != null
-            ? `${statusDoc === "baik" ? "Kabar baik" : "Kabar buruk"}: cover ${fmtAngka(docKini.doc_hari, 1)} hari; safety ${fmtAngka(docKini.safety_hari, 1)} hari.`
+            ? `${statusDoc === "baik" ? "Kabar baik" : "Kabar buruk"}: cover ${fmtJumlah(docKini.doc_hari)} hari; safety ${fmtJumlah(docKini.safety_hari)} hari.`
             : "Belum ada safety atau data yang cukup untuk menilai cover."}
+          anakTambahan={docKini?.doc_hari != null && docKini?.safety_hari != null
+            ? <PengukurAmbang label="Rasio terhadap safety" nilai={docKini.doc_hari}
+                ambang={docKini.safety_hari} nilaiTeks={`${fmtJumlah(docKini.doc_hari)} hari`}
+                ambangTeks={`${fmtJumlah(docKini.safety_hari)} hari`} />
+            : null}
         />
         <BlokAngka
           label={`${t("Intake")} · ${label}`}
-          angka={fmtAngka(kini.ton, 2)}
+          nilai={kini.ton}
+          desimal={2}
           satuan={t("ton kering")}
           arah={statusIntake === "netral" ? null : statusIntake === "baik" ? "naik" : "turun"}
           nada={statusIntake}
           bawah={intakeChange === null ? `${kini.hari_pembelian ?? "–"} hari pembelian; belum ada pembanding.`
-            : intakeChange > 0 ? `Kabar baik: volume intake naik ${fmtAngka(intakeChange, 2)} ton dari bulan berdata sebelumnya.`
-            : intakeChange < 0 ? `Kabar buruk: volume intake turun ${fmtAngka(Math.abs(intakeChange), 2)} ton dari bulan berdata sebelumnya.`
+            : intakeChange > 0 ? `Kabar baik: volume intake naik ${fmtJumlah(intakeChange)} ton dari bulan berdata sebelumnya.`
+            : intakeChange < 0 ? `Kabar buruk: volume intake turun ${fmtJumlah(Math.abs(intakeChange))} ton dari bulan berdata sebelumnya.`
             : "Volume intake sama dengan bulan berdata sebelumnya."}
         />
         </div>
@@ -1525,8 +1576,8 @@ function PanelPerhatian({ ke }: { ke?: (tab: string) => void }) {
     if (r.status === "OK" && r.harga_beli_maks_rp_kg != null) {
       baris.push({
         kunci: "rekom",
-        judul: `${t("Harga beli maksimum hari ini")}: Rp ${fmtAngka(r.harga_beli_maks_rp_kg, 0)}/kg`,
-        isi: `${fmtAngka(r.harga_beli_maks_usc, 2)} US¢/kg · ` +
+        judul: `${t("Harga beli maksimum hari ini")}: Rp ${fmtFieldBerat(r.harga_beli_maks_rp_kg, "harga_beli_maks_rp_kg")}/kg`,
+        isi: `${fmtHarga(r.harga_beli_maks_usc)} US¢/kg · ` +
              (r.alasan?.[0] ?? t("sesuai aturan stok → harga yang berlaku")),
         tab: "aturan", tautan: t("Aturan Harga"), nada: "abu",
       });
@@ -1561,6 +1612,9 @@ function PanelPerhatian({ ke }: { ke?: (tab: string) => void }) {
     });
   }
 
+  if (!baris.length && (alarm.isLoading || kualitas.isLoading || rekom.isLoading)) {
+    return <KerangkaMuatKartu />;
+  }
   if (!baris.length) return null;
   const urutan = { merah: 0, kuning: 1, abu: 2 };
   baris.sort((a, b) => urutan[a.nada] - urutan[b.nada]);
@@ -1605,19 +1659,17 @@ function PanelPerhatian({ ke }: { ke?: (tab: string) => void }) {
 /* ---------- halaman ---------- */
 export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
   const { t } = useBahasa();
-  const [ringkasanDiminta, setRingkasanDiminta] = useState(false);
   const tahunQ = useQuery({ queryKey: ["tahun"], queryFn: () => ambilJson("/api/tahun"), staleTime: Infinity });
-  const [tahun, setTahun] = useState<number | null>(null);
+  const [tahun, setTahun] = useState<number | null>(() => new Date().getFullYear());
   const thn = tahun ?? (tahunQ.data ? tahunQ.data[tahunQ.data.length - 1] : null);
 
   const ringkas = useQuery({
     queryKey: ["ringkasan", thn],
     queryFn: () => ambilJson(`/api/ringkasan/${thn}`),
-    enabled: ringkasanDiminta && thn !== null,
+    enabled: thn !== null,
     staleTime: Infinity,
   });
-  // Kartu "Angka kunci" punya query sendiri yang AKTIF sejak halaman dibuka.
-  // Query `ringkas` di bawah tetap dikunci oleh Refresh kartu "OP Margin bulanan".
+  // Kartu angka kunci dan tabel bulanan sama-sama mengambil data otomatis.
   const ringkasOtomatis = useQuery({
     queryKey: ["ringkasan-angka-kunci", thn],
     queryFn: () => ambilJson(`/api/ringkasan/${thn}`),
@@ -1628,7 +1680,7 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
     Array.isArray(tahunQ.data) && tahunQ.data.length === 0;
   const galatOtomatis = ringkasOtomatis.error ?? tahunQ.error;
   const siapOtomatis = !!ringkasOtomatis.data || !!galatOtomatis || tahunKosongOtomatis;
-  const tahunKosong = ringkasanDiminta && !tahunQ.isLoading &&
+  const tahunKosong = !tahunQ.isLoading &&
     Array.isArray(tahunQ.data) && tahunQ.data.length === 0;
   const siapRingkasan = !!ringkas.data || !!ringkas.error || !!tahunQ.error || tahunKosong;
   const galatRingkasan = ringkas.error ?? tahunQ.error;
@@ -1651,7 +1703,9 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
           ? <p className="rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3 text-sm text-[#64676C]">{pesanGalat(galatOtomatis)}</p>
           : tahunKosongOtomatis
             ? <p className="rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3 text-sm text-[#64676C]">Belum ada data margin untuk ditampilkan.</p>
-            : <StripAngkaKunci thn={thn} data={ringkasOtomatis.data} ke={ke} />}
+            : ringkasOtomatis.isLoading
+              ? <KerangkaMuatKartu />
+              : <StripAngkaKunci thn={thn} data={ringkasOtomatis.data} ke={ke} />}
       />
 
       <KartuMuatSaatDiminta
@@ -1661,12 +1715,10 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
       />
 
       <KartuMuatSaatDiminta
-        letakRefresh="filter"
+        otomatis
         judul="OP Margin bulanan"
-        keterangan="Tabel margin dan harga bulanan. Data baru dimuat setelah Anda meminta."
+        keterangan="Tabel margin dan harga bulanan untuk tahun terpilih, dimuat otomatis."
         siap={siapRingkasan}
-        setelahDiminta={() => setRingkasanDiminta(true)}
-        kunciRefreshTambahan={[["tahun"], ["ringkasan", thn]]}
         anak={galatRingkasan
           ? <><p className="rounded-sm border border-[#E4E5E8] bg-[#F8F8F8] p-3 text-sm text-[#64676C]">{pesanGalat(galatRingkasan)}</p><TombolRefreshKartu className="mt-2" /></>
           : tahunKosong
@@ -1682,7 +1734,7 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
               <button key={th}
                 className={`rounded-sm px-3 py-1 text-sm ${th === thn
                   ? "bg-[#FF1313] text-white" : "bg-[#F1F2F4] text-[#1D2434] hover:bg-[#E8E9EC]"}`}
-                onClick={() => { setTahun(th); setRingkasanDiminta(false); }}>
+                onClick={() => setTahun(th)}>
                 {th}
               </button>
             ))}
@@ -1701,7 +1753,9 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
                 </tr>
               </thead>
               <tbody>
-                {label.map(([kunci, nama]) => (
+                {ringkas.isLoading && !ringkas.data
+                  ? <KerangkaMuatTabel kolom={15} baris={7} />
+                  : label.map(([kunci, nama]) => (
                   <tr key={kunci} className="border-b border-[#EDEFF2]">
                     <td className="py-1 pr-2 font-medium text-[#1D2434] whitespace-nowrap">{t(nama)}</td>
                     {ringkas.data?.bulan.map((b: any) => (
@@ -1712,17 +1766,17 @@ export default function Ringkasan({ ke }: { ke?: (tab: string) => void }) {
                           title={kunci === "op_margin" ? (b.catatan_koreksi ?? "klik untuk telusur") : undefined}
                           onClick={() => kunci === "op_margin" && setTelusur(b.bulan)}>
                         {kunci === "pencapaian"
-                          ? (b.pencapaian !== null ? fmtAngka(b.pencapaian * 100, 2) + "%" : "–")
-                          : fmtAngka(b[kunci], 2)}
+                          ? (b.pencapaian !== null ? fmtPersen(b.pencapaian * 100) + "%" : "–")
+                          : fmtJumlah(b[kunci])}
                       </td>
                     ))}
                     <td className="text-right px-1 font-mono font-semibold">
-                      {kunci === "sicom" ? fmtAngka(ringkas.data?.avg_ytd_sicom_sederhana, 2)
-                        : kunci === "op_price" ? fmtAngka(ringkas.data?.avg_ytd_op_price_sederhana, 2)
-                        : kunci === "op_margin" ? fmtAngka(ringkas.data?.avg_ytd_sederhana, 2) : ""}
+                      {kunci === "sicom" ? fmtHarga(ringkas.data?.avg_ytd_sicom_sederhana)
+                        : kunci === "op_price" ? fmtHarga(ringkas.data?.avg_ytd_op_price_sederhana)
+                        : kunci === "op_margin" ? fmtJumlah(ringkas.data?.avg_ytd_sederhana) : ""}
                     </td>
                     <td className="text-right px-1 font-mono text-[#64676C]">
-                      {kunci === "op_margin" ? fmtAngka(ringkas.data?.avg_ytd_tertimbang, 2) : ""}
+                      {kunci === "op_margin" ? fmtJumlah(ringkas.data?.avg_ytd_tertimbang) : ""}
                     </td>
                   </tr>
                 ))}

@@ -100,7 +100,7 @@ teknis yang saya pilih dan bisa diubah kapan saja.
 28. **Verifikasi Access di backend** memakai pustaka PyJWT + cryptography
     (standar industri untuk RS256/JWKS); kunci publik di-cache 1 jam dan
     diambil ulang otomatis saat Cloudflare merotasi kunci.
-29. **Gagal-tertutup di produksi**: `APP_ENV=produksi` + `AUTH_DISABLED=true`
+29. **Login wajib di semua lingkungan**; bypass tanpa login tidak tersedia.
     → aplikasi menolak start; konfigurasi Access kosong di produksi → juga
     menolak start. Halaman /docs dan /openapi.json otomatis mati di produksi.
 30. **/api/health** terbuka tanpa login untuk monitoring, hanya berisi
@@ -118,21 +118,32 @@ teknis yang saya pilih dan bisa diubah kapan saja.
     Data vs format template), file asli disimpan di `backend/unggahan/`
     (ikut backup harian, tidak pernah dihapus), setiap unggahan tercatat di
     audit log, dan mart + alarm dihitung ulang otomatis.
-34. **Amount pembelian** dicatat sebagai total per hari (jawaban pengguna:
-    hasil kalkulasi total pembayaran getah intake per hari). Karena Amount
-    diturunkan dari pembayaran intake, aturan rekonsiliasi "Dry tiket per
-    tanggal = Quantity pembelian" adalah pemeriksaan konsistensi yang sah.
+34. **Nilai pembelian harian resmi** dihitung dari data intake: jumlah berat
+    kering per grade dikalikan harga Rp/kg grade yang berlaku pada tanggal
+    tiket. Hari hanya dihitung bila semua grade yang muncul memiliki harga yang
+    berlaku; jika ada harga grade yang belum tersedia, hari tersebut belum
+    menghasilkan nilai/kuantitas pembelian resmi. Pada tanggal yang memiliki
+    tiket, baris Pembelian lama diganti hasil kalkulasi; bila harga belum lengkap,
+    baris lama tanggal itu dihapus sampai harga tersedia. Data Pembelian yang
+    diinput/impor hanya dipakai untuk tanggal tanpa intake. Harga baru/berubah
+    membangun ulang mart.
 
 ## Default teknis Fase 7
 35. **Harga per grade = daftar harga (price list)**, berlaku sejak tanggal
-    isian sampai ada harga baru. Diisi lewat form (bulk per tanggal) atau
-    bulk import sheet 'Harga_Grade' (template unduhan tersedia). Grade harus
+    isian sampai ada harga baru atau sampai tanggal akhir opsional (inklusif).
+    Setelah tanggal akhir, harga dianggap tidak tersedia sampai ada harga baru.
+    Diisi lewat form atau bulk import sheet 'Harga_Grade' (template unduhan
+    tersedia). Grade harus
     ada di master (form menolak; import memberi peringatan). Tercatat di
     audit log; menimpa tanggal sama tidak menggandakan.
-36. **Margin per grade dari daftar harga berlabel INDIKATIF** — bukan dari
-    Amount pembayaran aktual (Amount resmi = total/hari). Apakah daftar harga
-    ini akan dipakai untuk alokasi Amount per grade secara resmi masih
-    [TERBUKA] (lihat #4) — sistem tidak memutuskan sendiri.
+36. **Perhitungan per grade kini resmi** untuk pembelian harian: jumlah dry
+    intake × harga grade yang berlaku. Harga acuan `SLAB` otomatis dipetakan ke
+    `SLAB1` (termasuk `SLAB1 TTSR`), `SLAB2` = harga SLAB − Rp300/kg (termasuk
+    TTSR), dan `SLAB3` = harga SLAB2 − Rp2.000/kg (termasuk TTSR). Jika input
+    harga mulai dari `SLAB2`, `SLAB3` tetap dihitung sebagai harga SLAB2 −
+    Rp2.000/kg. Data harga yang belum tersedia tidak diekstrapolasi; semua
+    grade tiket pada tanggal tersebut harus memiliki harga. Harga per grade
+    tetap dipakai untuk menampilkan margin indikatif bila kurs/SICOM ada.
 37. **Master grade** dikelola lewat menu (tambah/ubah; kode TTSR otomatis
     EUDR). Grade tidak pernah dihapus dari sistem, hanya ditambah/diubah,
     agar data historis tetap tertaut.

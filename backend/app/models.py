@@ -18,6 +18,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    JSON,
     Integer,
     Numeric,
     String,
@@ -233,8 +234,9 @@ class PengaturanTraceability(Base):
 
 
 class Pembelian(Base):
-    """Amount pembelian. Granularitas fleksibel: total/hari (item_code='ALL'),
-    per grade, per vendor, atau per tiket. Kolom kunci kosong disimpan ''."""
+    """Nilai pembelian harian/per grade. Pada tanggal intake, baris dibangun
+    dari dry_kg × harga grade berlaku; data lama dipakai hanya tanpa intake.
+    Kolom kunci kosong disimpan ''."""
 
     __tablename__ = "pembelian"
     __table_args__ = (
@@ -358,15 +360,15 @@ class PeringatanData(Base):
 
 
 class HargaGrade(Base):
-    """Daftar harga beli per grade (Rp/kg), berlaku sejak tanggal tertentu.
-    Dipakai sebagai INFORMASI/indikatif; Amount resmi tetap total per hari
-    (hasil kalkulasi pembayaran intake). Lihat docs/ASUMSI.md."""
+    """Harga beli per grade (Rp/kg) dengan tanggal mulai dan akhir opsional;
+    dipakai untuk kalkulasi pembelian dari intake dan aturan slab turunan."""
 
     __tablename__ = "harga_grade"
     __table_args__ = (UniqueConstraint("tanggal", "item_code", name="uq_harga_grade"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tanggal: Mapped[dt.date] = mapped_column(Date, index=True)
+    berlaku_sampai: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     item_code: Mapped[str] = mapped_column(String(50), index=True)
     harga_rp_per_kg: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     catatan: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -469,3 +471,27 @@ class MartBulanan(Base):
     pencapaian: Mapped[float | None] = mapped_column(Float, nullable=True)  # margin / target
     selisih_vs_target: Mapped[float | None] = mapped_column(Float, nullable=True)
     hari_pembelian: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PreferensiPengguna(Base):
+    """Preferensi tampilan pribadi; nilai berisi kunci yang ditimpa saja."""
+
+    __tablename__ = "preferensi_pengguna"
+
+    username: Mapped[str] = mapped_column(
+        ForeignKey("pengguna.username", ondelete="CASCADE"), primary_key=True)
+    nilai: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    diperbarui_pada: Mapped[dt.datetime] = mapped_column(
+        DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
+
+
+class PreferensiBawaan(Base):
+    """Bawaan tampilan perusahaan dan penguncian per kunci preferensi."""
+
+    __tablename__ = "preferensi_bawaan"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    nilai: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    terkunci: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    diperbarui_pada: Mapped[dt.datetime] = mapped_column(
+        DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)

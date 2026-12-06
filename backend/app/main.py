@@ -1,4 +1,4 @@
-"""API OP Margin (Fase 2): input cepat harian SICOM & kurs + riwayat.
+"""API OP Margin: input harian SICOM, input kurs referensi bulanan + riwayat.
 
 - Backend hanya mendengarkan 127.0.0.1 (lihat CARA_MENJALANKAN).
 - Setiap input manual dicatat sebagai "unggahan" di lapisan raw supaya
@@ -37,7 +37,8 @@ from .auth import KonfigurasiAuth
 from .core.alarm import evaluasi_alarm
 from .core.kualitas import data_terlambat
 from .core.lookup import kurs_pada, sicom_pada
-from .core.skema import isi_kunci_traceability, pastikan_kolom_baru
+from .core.skema import (isi_kunci_traceability, pastikan_kolom_baru,
+                        pastikan_tabel_preferensi)
 from .db import buat_engine, buat_session_factory
 from .mart import bangun_mart
 from .models import (Base, Grade, Kurs, MartHarian, Pembelian, RawBaris,
@@ -132,6 +133,7 @@ def buat_app(engine: Engine | None = None) -> FastAPI:
 
     engine = engine or buat_engine()
     Base.metadata.create_all(engine)
+    pastikan_tabel_preferensi(engine)
     # Database yang sudah ada tidak ikut berubah lewat create_all: tambahkan
     # kolom baru (mis. profil vendor) tanpa menyentuh data lama.
     pastikan_kolom_baru(engine)
@@ -154,19 +156,18 @@ def buat_app(engine: Engine | None = None) -> FastAPI:
                            allow_headers=["Content-Type"])
 
     # --- login: username + sandi (satu-satunya cara masuk) -------------------
-    if cfg_auth.lokal_aktif:
-        from .auth_lokal import pasang_middleware_lokal, pastikan_admin
-        pasang_middleware_lokal(app, cfg_auth)
-        with SessionLocal() as _s:
-            if pastikan_admin(_s):
-                _s.commit()
-    else:
-        print("PERINGATAN: login DIMATIKAN (AUTH_DISABLED=true, mode "
-              "pengembangan). Jangan dipakai di produksi.")
+    from .auth_lokal import pasang_middleware_lokal, pastikan_admin
+    pasang_middleware_lokal(app, cfg_auth)
+    with SessionLocal() as _s:
+        if pastikan_admin(_s):
+            _s.commit()
 
     def ambil_session():
         with SessionLocal() as session:
             yield session
+
+    from .api_preferensi import pasang_router_preferensi
+    pasang_router_preferensi(app, ambil_session)
 
     # Rute analisis Fase 3 (ringkasan, rekonsiliasi, kualitas, kartu, telusur)
     from .api_analisis import pasang_router
@@ -324,7 +325,7 @@ def buat_app(engine: Engine | None = None) -> FastAPI:
         s.unggahan_id = unggahan_id
         session.merge(s)
         session.flush()
-        bangun_mart(session)
+        bangun_mart(session, sinkronkan_pembelian=False)
         evaluasi_alarm(session)
         session.commit()
         return {"status": "tersimpan", "tanggal": data.tanggal.isoformat(),
@@ -367,7 +368,7 @@ def buat_app(engine: Engine | None = None) -> FastAPI:
         k.unggahan_id = unggahan_id
         session.merge(k)
         session.flush()
-        bangun_mart(session)
+        bangun_mart(session, sinkronkan_pembelian=False)
         evaluasi_alarm(session)
         session.commit()
         return {"status": "tersimpan", "berlaku_dari": data.berlaku_dari.isoformat(),
